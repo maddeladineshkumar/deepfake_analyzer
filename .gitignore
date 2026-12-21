@@ -1,0 +1,44 @@
+# Python & Virtual Environments
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+
+# Caches & Tooling
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Node / Frontend (Phase 5)
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+
+# Ephemeral / OS Files
+.DS_Store
+Thumbs.db
+*.tmp
+*.log
+*.swp
+*~
+
+# Local FAISS / Temporary Model Downloads
+*.pth
+*.bin
+*.safetensors
+!backend/app/models/*.onnx

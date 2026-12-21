@@ -1,0 +1,426 @@
+[
+  {
+    "id": "sample_01",
+    "type": "KNOWN_DEBUNK",
+    "image_path": "tests/benchmark_data/images/debunk_1.jpg",
+    "caption": "Viral claim regarding event #1: Child kidnapping alert in Ward 1",
+    "ground_truth_verdict": "MISLEADING_OUT_OF_CONTEXT",
+    "debunk_metadata": {
+      "factcheck_source": "AltNews",
+      "original_date": "2021-08-14",
+      "debunk_url": "https://www.altnews.in/fact-check-mock-drill-1/"
+    }
+  },
+  {
+    "id": "sample_02",
+    "type": "KNOWN_DEBUNK",
+    "image_path": "tests/benchmark_data/images/debunk_2.jpg",
+    "caption": "Viral claim regarding event #2: Child kidnapping alert in Ward 2",
+    "ground_truth_verdict": "MISLEADING_OUT_OF_CONTEXT",
+    "debunk_metadata": {
+      "factcheck_source": "AltNews",
+      "original_date": "2021-08-14",
+      "debunk_url": "https://www.altnews.in/fact-check-mock-drill-2/"
+    }
+  },
+  {
+    "id": "sample_03",
+    "type": "KNOWN_DEBUNK",
+    "image_path": "tests/benchmark_data/images/debunk_3.jpg",
+    "caption": "Viral claim regarding event #3: Child kidnapping alert in Ward 3",
+    "ground_truth_verdict": "MISLEADING_OUT_OF_CONTEXT",
+    "debunk_metadata": {
+      "factcheck_source": "AltNews",
+      "original_date": "2021-08-14",
+      "debunk_url": "https://www.altnews.in/fact-check-mock-drill-3/"
+    }
+  },
+  {
+    "id": "sample_04",
+    "type": "KNOWN_DEBUNK",
+    "image_path": "tests/benchmark_data/images/debunk_4.jpg",
+    "caption": "Viral claim regarding event #4: Child kidnapping alert in Ward 4",
+    "ground_truth_verdict": "MISLEADING_OUT_OF_CONTEXT",
+    "debunk_metadata": {
+      "factcheck_source": "AltNews",
+      "original_date": "2021-08-14",
+      "debunk_url": "https://www.altnews.in/fact-check-mock-drill-4/"
+    }
+  },
+  {
+    "id": "sample_05",
+    "type": "KNOWN_DEBUNK",
+    "image_path": "tests/benchmark_data/images/debunk_5.jpg",
+    "caption": "Viral claim regarding event #5: Child kidnapping alert in Ward 5",
+    "ground_truth_verdict": "MISLEADING_OUT_OF_CONTEXT",
+    "debunk_metadata": {
+      "factcheck_source": "AltNews",
+      "original_date": "2021-08-14",
+      "debunk_url": "https://www.altnews.in/fact-check-mock-drill-5/"
+    }
+  },
+  {
+    "id": "sample_06",
+    "type": "KNOWN_DEBUNK",
+    "image_path": "tests/benchmark_data/images/debunk_6.jpg",
+    "caption": "Viral claim regarding event #6: Child kidnapping alert in Ward 6",
+    "ground_truth_verdict": "MISLEADING_OUT_OF_CONTEXT",
+    "debunk_metadata": {
+      "factcheck_source": "AltNews",
+      "original_date": "2021-08-14",
+      "debunk_url": "https://www.altnews.in/fact-check-mock-drill-6/"
+    }
+  },
+  {
+    "id": "sample_07",
+    "type": "KNOWN_DEBUNK",
+    "image_path": "tests/benchmark_data/images/debunk_7.jpg",
+    "caption": "Viral claim regarding event #7: Child kidnapping alert in Ward 7",
+    "ground_truth_verdict": "MISLEADING_OUT_OF_CONTEXT",
+    "debunk_metadata": {
+      "factcheck_source": "AltNews",
+      "original_date": "2021-08-14",
+      "debunk_url": "https://www.altnews.in/fact-check-mock-drill-7/"
+    }
+  },
+  {
+    "id": "sample_08",
+    "type": "KNOWN_DEBUNK",
+    "image_path": "tests/benchmark_data/images/debunk_8.jpg",
+    "caption": "Viral claim regarding event #8: Child kidnapping alert in Ward 8",
+    "ground_truth_verdict": "MISLEADING_OUT_OF_CONTEXT",
+    "debunk_metadata": {
+      "factcheck_source": "AltNews",
+      "original_date": "2021-08-14",
+      "debunk_url": "https://www.altnews.in/fact-check-mock-drill-8/"
+    }
+  },
+  {
+    "id": "sample_09",
+    "type": "KNOWN_DEBUNK",
+    "image_path": "tests/benchmark_data/images/debunk_9.jpg",
+    "caption": "Viral claim regarding event #9: Child kidnapping alert in Ward 9",
+    "ground_truth_verdict": "MISLEADING_OUT_OF_CONTEXT",
+    "debunk_metadata": {
+      "factcheck_source": "AltNews",
+      "original_date": "2021-08-14",
+      "debunk_url": "https://www.altnews.in/fact-check-mock-drill-9/"
+    }
+  },
+  {
+    "id": "sample_10",
+    "type": "KNOWN_DEBUNK",
+    "image_path": "tests/benchmark_data/images/debunk_10.jpg",
+    "caption": "Viral claim regarding event #10: Child kidnapping alert in Ward 10",
+    "ground_truth_verdict": "MISLEADING_OUT_OF_CONTEXT",
+    "debunk_metadata": {
+      "factcheck_source": "AltNews",
+      "original_date": "2021-08-14",
+      "debunk_url": "https://www.altnews.in/fact-check-mock-drill-10/"
+    }
+  },
+  {
+    "id": "sample_11",
+    "type": "KNOWN_DEBUNK",
+    "image_path": "tests/benchmark_data/images/debunk_11.jpg",
+    "caption": "Viral claim regarding event #11: Child kidnapping alert in Ward 11",
+    "ground_truth_verdict": "MISLEADING_OUT_OF_CONTEXT",
+    "debunk_metadata": {
+      "factcheck_source": "AltNews",
+      "original_date": "2021-08-14",
+      "debunk_url": "https://www.altnews.in/fact-check-mock-drill-11/"
+    }
+  },
+  {
+    "id": "sample_12",
+    "type": "KNOWN_DEBUNK",
+    "image_path": "tests/benchmark_data/images/debunk_12.jpg",
+    "caption": "Viral claim regarding event #12: Child kidnapping alert in Ward 12",
+    "ground_truth_verdict": "MISLEADING_OUT_OF_CONTEXT",
+    "debunk_metadata": {
+      "factcheck_source": "AltNews",
+      "original_date": "2021-08-14",
+      "debunk_url": "https://www.altnews.in/fact-check-mock-drill-12/"
+    }
+  },
+  {
+    "id": "sample_13",
+    "type": "KNOWN_DEBUNK",
+    "image_path": "tests/benchmark_data/images/debunk_13.jpg",
+    "caption": "Viral claim regarding event #13: Child kidnapping alert in Ward 13",
+    "ground_truth_verdict": "MISLEADING_OUT_OF_CONTEXT",
+    "debunk_metadata": {
+      "factcheck_source": "AltNews",
+      "original_date": "2021-08-14",
+      "debunk_url": "https://www.altnews.in/fact-check-mock-drill-13/"
+    }
+  },
+  {
+    "id": "sample_14",
+    "type": "KNOWN_DEBUNK",
+    "image_path": "tests/benchmark_data/images/debunk_14.jpg",
+    "caption": "Viral claim regarding event #14: Child kidnapping alert in Ward 14",
+    "ground_truth_verdict": "MISLEADING_OUT_OF_CONTEXT",
+    "debunk_metadata": {
+      "factcheck_source": "AltNews",
+      "original_date": "2021-08-14",
+      "debunk_url": "https://www.altnews.in/fact-check-mock-drill-14/"
+    }
+  },
+  {
+    "id": "sample_15",
+    "type": "KNOWN_DEBUNK",
+    "image_path": "tests/benchmark_data/images/debunk_15.jpg",
+    "caption": "Viral claim regarding event #15: Child kidnapping alert in Ward 15",
+    "ground_truth_verdict": "MISLEADING_OUT_OF_CONTEXT",
+    "debunk_metadata": {
+      "factcheck_source": "AltNews",
+      "original_date": "2021-08-14",
+      "debunk_url": "https://www.altnews.in/fact-check-mock-drill-15/"
+    }
+  },
+  {
+    "id": "sample_16",
+    "type": "OUT_OF_CONTEXT_CHEAPFAKE",
+    "image_path": "tests/benchmark_data/images/ooc_cheapfake_1.jpg",
+    "caption": "EMERGENCY: Huge blast happened today at downtown station #1. Share immediately!",
+    "ground_truth_verdict": "MISLEADING_OUT_OF_CONTEXT"
+  },
+  {
+    "id": "sample_17",
+    "type": "OUT_OF_CONTEXT_CHEAPFAKE",
+    "image_path": "tests/benchmark_data/images/ooc_cheapfake_2.jpg",
+    "caption": "EMERGENCY: Huge blast happened today at downtown station #2. Share immediately!",
+    "ground_truth_verdict": "MISLEADING_OUT_OF_CONTEXT"
+  },
+  {
+    "id": "sample_18",
+    "type": "OUT_OF_CONTEXT_CHEAPFAKE",
+    "image_path": "tests/benchmark_data/images/ooc_cheapfake_3.jpg",
+    "caption": "EMERGENCY: Huge blast happened today at downtown station #3. Share immediately!",
+    "ground_truth_verdict": "MISLEADING_OUT_OF_CONTEXT"
+  },
+  {
+    "id": "sample_19",
+    "type": "OUT_OF_CONTEXT_CHEAPFAKE",
+    "image_path": "tests/benchmark_data/images/ooc_cheapfake_4.jpg",
+    "caption": "EMERGENCY: Huge blast happened today at downtown station #4. Share immediately!",
+    "ground_truth_verdict": "MISLEADING_OUT_OF_CONTEXT"
+  },
+  {
+    "id": "sample_20",
+    "type": "OUT_OF_CONTEXT_CHEAPFAKE",
+    "image_path": "tests/benchmark_data/images/ooc_cheapfake_5.jpg",
+    "caption": "EMERGENCY: Huge blast happened today at downtown station #5. Share immediately!",
+    "ground_truth_verdict": "MISLEADING_OUT_OF_CONTEXT"
+  },
+  {
+    "id": "sample_21",
+    "type": "OUT_OF_CONTEXT_CHEAPFAKE",
+    "image_path": "tests/benchmark_data/images/ooc_cheapfake_6.jpg",
+    "caption": "EMERGENCY: Huge blast happened today at downtown station #6. Share immediately!",
+    "ground_truth_verdict": "MISLEADING_OUT_OF_CONTEXT"
+  },
+  {
+    "id": "sample_22",
+    "type": "OUT_OF_CONTEXT_CHEAPFAKE",
+    "image_path": "tests/benchmark_data/images/ooc_cheapfake_7.jpg",
+    "caption": "EMERGENCY: Huge blast happened today at downtown station #7. Share immediately!",
+    "ground_truth_verdict": "MISLEADING_OUT_OF_CONTEXT"
+  },
+  {
+    "id": "sample_23",
+    "type": "OUT_OF_CONTEXT_CHEAPFAKE",
+    "image_path": "tests/benchmark_data/images/ooc_cheapfake_8.jpg",
+    "caption": "EMERGENCY: Huge blast happened today at downtown station #8. Share immediately!",
+    "ground_truth_verdict": "MISLEADING_OUT_OF_CONTEXT"
+  },
+  {
+    "id": "sample_24",
+    "type": "OUT_OF_CONTEXT_CHEAPFAKE",
+    "image_path": "tests/benchmark_data/images/ooc_cheapfake_9.jpg",
+    "caption": "EMERGENCY: Huge blast happened today at downtown station #9. Share immediately!",
+    "ground_truth_verdict": "MISLEADING_OUT_OF_CONTEXT"
+  },
+  {
+    "id": "sample_25",
+    "type": "OUT_OF_CONTEXT_CHEAPFAKE",
+    "image_path": "tests/benchmark_data/images/ooc_cheapfake_10.jpg",
+    "caption": "EMERGENCY: Huge blast happened today at downtown station #10. Share immediately!",
+    "ground_truth_verdict": "MISLEADING_OUT_OF_CONTEXT"
+  },
+  {
+    "id": "sample_26",
+    "type": "SYNTHETIC_VOICE",
+    "audio_path": "tests/benchmark_data/audio/voice_clone_1.wav",
+    "caption": "URGENT voice note: curfew declared tonight in town, keep kids home",
+    "ground_truth_verdict": "SYNTHETIC_DEEPFAKE"
+  },
+  {
+    "id": "sample_27",
+    "type": "SYNTHETIC_VOICE",
+    "audio_path": "tests/benchmark_data/audio/voice_clone_2.wav",
+    "caption": "URGENT voice note: curfew declared tonight in town, keep kids home",
+    "ground_truth_verdict": "SYNTHETIC_DEEPFAKE"
+  },
+  {
+    "id": "sample_28",
+    "type": "SYNTHETIC_VOICE",
+    "audio_path": "tests/benchmark_data/audio/voice_clone_3.wav",
+    "caption": "URGENT voice note: curfew declared tonight in town, keep kids home",
+    "ground_truth_verdict": "SYNTHETIC_DEEPFAKE"
+  },
+  {
+    "id": "sample_29",
+    "type": "SYNTHETIC_VOICE",
+    "audio_path": "tests/benchmark_data/audio/voice_clone_4.wav",
+    "caption": "URGENT voice note: curfew declared tonight in town, keep kids home",
+    "ground_truth_verdict": "SYNTHETIC_DEEPFAKE"
+  },
+  {
+    "id": "sample_30",
+    "type": "SYNTHETIC_VOICE",
+    "audio_path": "tests/benchmark_data/audio/voice_clone_5.wav",
+    "caption": "URGENT voice note: curfew declared tonight in town, keep kids home",
+    "ground_truth_verdict": "SYNTHETIC_DEEPFAKE"
+  },
+  {
+    "id": "sample_31",
+    "type": "SYNTHETIC_VOICE",
+    "audio_path": "tests/benchmark_data/audio/voice_clone_6.wav",
+    "caption": "URGENT voice note: curfew declared tonight in town, keep kids home",
+    "ground_truth_verdict": "SYNTHETIC_DEEPFAKE"
+  },
+  {
+    "id": "sample_32",
+    "type": "SYNTHETIC_VOICE",
+    "audio_path": "tests/benchmark_data/audio/voice_clone_7.wav",
+    "caption": "URGENT voice note: curfew declared tonight in town, keep kids home",
+    "ground_truth_verdict": "SYNTHETIC_DEEPFAKE"
+  },
+  {
+    "id": "sample_33",
+    "type": "SYNTHETIC_VOICE",
+    "audio_path": "tests/benchmark_data/audio/voice_clone_8.wav",
+    "caption": "URGENT voice note: curfew declared tonight in town, keep kids home",
+    "ground_truth_verdict": "SYNTHETIC_DEEPFAKE"
+  },
+  {
+    "id": "sample_34",
+    "type": "SYNTHETIC_VOICE",
+    "audio_path": "tests/benchmark_data/audio/voice_clone_9.wav",
+    "caption": "URGENT voice note: curfew declared tonight in town, keep kids home",
+    "ground_truth_verdict": "SYNTHETIC_DEEPFAKE"
+  },
+  {
+    "id": "sample_35",
+    "type": "SYNTHETIC_VOICE",
+    "audio_path": "tests/benchmark_data/audio/voice_clone_10.wav",
+    "caption": "URGENT voice note: curfew declared tonight in town, keep kids home",
+    "ground_truth_verdict": "SYNTHETIC_DEEPFAKE"
+  },
+  {
+    "id": "sample_36",
+    "type": "AUTHENTIC_AUDIO",
+    "audio_path": "tests/benchmark_data/audio/authentic_audio_1.wav",
+    "caption": "Hey, I will reach the market by 5 PM. Pick up the vegetables.",
+    "ground_truth_verdict": "VERIFIED_AUTHENTIC"
+  },
+  {
+    "id": "sample_37",
+    "type": "AUTHENTIC_AUDIO",
+    "audio_path": "tests/benchmark_data/audio/authentic_audio_2.wav",
+    "caption": "Hey, I will reach the market by 5 PM. Pick up the vegetables.",
+    "ground_truth_verdict": "VERIFIED_AUTHENTIC"
+  },
+  {
+    "id": "sample_38",
+    "type": "AUTHENTIC_AUDIO",
+    "audio_path": "tests/benchmark_data/audio/authentic_audio_3.wav",
+    "caption": "Hey, I will reach the market by 5 PM. Pick up the vegetables.",
+    "ground_truth_verdict": "VERIFIED_AUTHENTIC"
+  },
+  {
+    "id": "sample_39",
+    "type": "AUTHENTIC_AUDIO",
+    "audio_path": "tests/benchmark_data/audio/authentic_audio_4.wav",
+    "caption": "Hey, I will reach the market by 5 PM. Pick up the vegetables.",
+    "ground_truth_verdict": "VERIFIED_AUTHENTIC"
+  },
+  {
+    "id": "sample_40",
+    "type": "AUTHENTIC_AUDIO",
+    "audio_path": "tests/benchmark_data/audio/authentic_audio_5.wav",
+    "caption": "Hey, I will reach the market by 5 PM. Pick up the vegetables.",
+    "ground_truth_verdict": "VERIFIED_AUTHENTIC"
+  },
+  {
+    "id": "sample_41",
+    "type": "AUTHENTIC_IMAGE",
+    "image_path": "tests/benchmark_data/images/authentic_image_1.jpg",
+    "caption": "Beautiful sunny afternoon at the local community park #1.",
+    "ground_truth_verdict": "VERIFIED_AUTHENTIC"
+  },
+  {
+    "id": "sample_42",
+    "type": "AUTHENTIC_IMAGE",
+    "image_path": "tests/benchmark_data/images/authentic_image_2.jpg",
+    "caption": "Beautiful sunny afternoon at the local community park #2.",
+    "ground_truth_verdict": "VERIFIED_AUTHENTIC"
+  },
+  {
+    "id": "sample_43",
+    "type": "AUTHENTIC_IMAGE",
+    "image_path": "tests/benchmark_data/images/authentic_image_3.jpg",
+    "caption": "Beautiful sunny afternoon at the local community park #3.",
+    "ground_truth_verdict": "VERIFIED_AUTHENTIC"
+  },
+  {
+    "id": "sample_44",
+    "type": "AUTHENTIC_IMAGE",
+    "image_path": "tests/benchmark_data/images/authentic_image_4.jpg",
+    "caption": "Beautiful sunny afternoon at the local community park #4.",
+    "ground_truth_verdict": "VERIFIED_AUTHENTIC"
+  },
+  {
+    "id": "sample_45",
+    "type": "AUTHENTIC_IMAGE",
+    "image_path": "tests/benchmark_data/images/authentic_image_5.jpg",
+    "caption": "Beautiful sunny afternoon at the local community park #5.",
+    "ground_truth_verdict": "VERIFIED_AUTHENTIC"
+  },
+  {
+    "id": "sample_46",
+    "type": "EDGE_SILENT_VIDEO",
+    "video_path": "tests/benchmark_data/videos/edge_silent_cctv.mp4",
+    "caption": "CCTV camera footage from entrance hallway",
+    "ground_truth_verdict": "VERIFIED_AUTHENTIC"
+  },
+  {
+    "id": "sample_47",
+    "type": "EDGE_CORRUPT_IMAGE",
+    "image_path": "tests/benchmark_data/images/edge_corrupt.jpg",
+    "caption": "Corrupt upload test",
+    "ground_truth_verdict": "UNVERIFIED_RUMOR"
+  },
+  {
+    "id": "sample_48",
+    "type": "EDGE_ULTRA_SHORT_AUDIO",
+    "audio_path": "tests/benchmark_data/audio/edge_short_audio.wav",
+    "caption": "Ok bye",
+    "ground_truth_verdict": "VERIFIED_AUTHENTIC"
+  },
+  {
+    "id": "sample_49",
+    "type": "EDGE_SILENT_AUDIO",
+    "audio_path": "tests/benchmark_data/audio/edge_silent_audio.wav",
+    "caption": "Silence test forward",
+    "ground_truth_verdict": "VERIFIED_AUTHENTIC"
+  },
+  {
+    "id": "sample_50",
+    "type": "EDGE_LONG_CODEMIXED_TEXT",
+    "caption": "Dosto please dhyan se suno this is very urgent forward coming directly from the Hyderabad police commissioner office. Aaj raat 10 baje se city me complete emergency curfew shuru ho raha hai because an unknown dangerous gang has entered the state border. Kal subah sabhi schools, colleges, banks aur private offices strictly band rahenge. Don't send kids outside under any circumstances. Army and state special police force is conducting combing operations across all main roads and highways. Please stock basic groceries and drinking water for next 48 hours. Share this emergency warning message to all your family WhatsApp groups immediately. Forwarded as received from verified sources!",
+    "ground_truth_verdict": "UNVERIFIED_RUMOR"
+  }
+]
