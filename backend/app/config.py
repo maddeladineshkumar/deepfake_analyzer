@@ -1,0 +1,29 @@
+"""
+Application configuration for WhatsApp Panic Shield.
+Loads settings from environment variables and optional `.env` file via Pydantic v2 BaseSettings.
+"""
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Central runtime configuration for the Panic Shield FastAPI backend."""
+
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    APP_NAME: str = "WhatsApp Panic Shield"
+    GEMINI_API_KEY: str | None = None
+    GEMINI_MODEL: str = "gemini-2.0-flash"
+    DEEPSEEK_API_KEY: str | None = None
+    DEEPSEEK_MODEL: str = "deepseek-chat"
+    MAX_CONCURRENT_INFERENCES: int = 3
+    MAX_UPLOAD_BYTES: int = 50 * 1024 * 1024
+    HAMMING_THRESHOLD: int = 30
+    AASIST_SPOOF_THRESHOLD: float = 0.75
+    SIGLIP_OOC_THRESHOLD: float = 0.25
+    BENCHMARK_MANIFEST_PATH: str = "tests/benchmark_data/manifest.json"
+    AASIST_MODEL_PATH: str = "backend/app/models/aasist_l_int8.onnx"
+    LLM_TIMEOUT_SECONDS: float = 1.8
+
+
+settings = Settings()
