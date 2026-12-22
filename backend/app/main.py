@@ -44,6 +44,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        if getattr(app.state, "services", None) is services:
+            delattr(app.state, "services")
         close_fn = getattr(services.cross_modal_service, "close", None)
         if callable(close_fn):
             try:
