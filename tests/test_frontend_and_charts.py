@@ -27,13 +27,23 @@ EXPECTED_CHARTS = (
 )
 
 
-def test_generate_viva_charts_script_and_outputs() -> None:
-    """Running generate_viva_charts.py produces valid high-res PNGs in both target dirs."""
+def test_generate_viva_charts_script_and_outputs(tmp_path: Path) -> None:
+    """Running generate_viva_charts.py into a temp dir produces valid high-res PNGs without mutating tracked assets."""
     script_path = REPO_ROOT / "tools" / "generate_viva_charts.py"
     assert script_path.exists(), "tools/generate_viva_charts.py is missing"
 
+    out_docs = tmp_path / "docs_figures"
+    out_public = tmp_path / "public_figures"
+
     result = subprocess.run(
-        [sys.executable, str(script_path)],
+        [
+            sys.executable,
+            str(script_path),
+            "--output-dir",
+            str(out_docs),
+            "--output-dir",
+            str(out_public),
+        ],
         cwd=str(REPO_ROOT),
         capture_output=True,
         text=True,
@@ -53,7 +63,7 @@ def test_generate_viva_charts_script_and_outputs() -> None:
     assert np.isfinite(summary["aucs"]["aasist_auc"])
     assert np.isfinite(summary["aucs"]["cross_modal_auc"])
 
-    for target_dir in (DOCS_FIGURES_DIR, PUBLIC_FIGURES_DIR):
+    for target_dir in (out_docs, out_public):
         for filename in EXPECTED_CHARTS:
             png_path = target_dir / filename
             assert png_path.exists(), f"Missing generated chart: {png_path}"
@@ -65,9 +75,18 @@ def test_generate_viva_charts_script_and_outputs() -> None:
                 assert height >= 400, f"{png_path} height {height} < 400"
 
     for filename in EXPECTED_CHARTS:
+        assert (out_docs / filename).read_bytes() == (
+            out_public / filename
+        ).read_bytes(), f"Chart mismatch between generated docs and public dirs: {filename}"
+
+    # Verify tracked PNGs remain present and identical without being overwritten by pytest
+    for target_dir in (DOCS_FIGURES_DIR, PUBLIC_FIGURES_DIR):
+        for filename in EXPECTED_CHARTS:
+            assert (target_dir / filename).exists(), f"Missing tracked chart: {target_dir / filename}"
+    for filename in EXPECTED_CHARTS:
         assert (DOCS_FIGURES_DIR / filename).read_bytes() == (
             PUBLIC_FIGURES_DIR / filename
-        ).read_bytes(), f"Chart mismatch between docs/figures and public/figures: {filename}"
+        ).read_bytes(), f"Tracked chart mismatch between docs/figures and public/figures: {filename}"
 
 
 def test_roc_curve_numpy_edge_cases() -> None:

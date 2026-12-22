@@ -167,6 +167,7 @@ def _sanitize_error_message(error: Exception, temp_path: str, filename: str) -> 
             )
             raw_msg = raw_msg.replace(shm_root, "[tmpfs]")
     raw_msg = re.sub(r"<_io\.BytesIO object at 0x[0-9a-fA-F]+>", display_name, raw_msg)
+    raw_msg = re.sub(r"\[Errno\s+-?\d+\]\s*", "", raw_msg).strip()
     return raw_msg
 
 
