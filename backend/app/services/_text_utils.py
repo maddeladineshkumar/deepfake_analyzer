@@ -14,10 +14,21 @@ from collections.abc import Sequence
 from typing import Final
 
 # Zero-width obfuscators stripped prior to matching.
-# Intentionally excludes ZWNJ (\u200c) and ZWJ (\u200d) because they are
-# legitimate orthographic joiners/non-joiners in Indic scripts.
+# Intentionally excludes ZWNJ (\u200c) and ZWJ (\u200d) globally because they are
+# legitimate orthographic joiners/non-joiners in Indic scripts; those are
+# stripped only when wedged between ASCII letters/digits below.
 _ZERO_WIDTH_OBFUSCATORS: Final[dict[int, int | None]] = str.maketrans(
     "", "", "\u200b\u200e\u200f\u00ad\ufeff"
+)
+_ASCII_ZWJ_OBFUSCATOR_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<=[A-Za-z0-9])[\u200c\u200d]+(?=[A-Za-z0-9])"
+)
+# Fold Indic decimal digits (Devanagari, Tamil, Telugu) to ASCII 0-9 so numeric
+# panic codes such as Section "१४४" match identically to "144" under Unicode
+# word boundaries (e.g., "१४४०p" -> "1440p" still stays suppressed).
+_INDIC_DIGIT_TRANS: Final[dict[int, int]] = str.maketrans(
+    "०१२३४५६७८९௦௧௨௩௪௫௬௭௮௯౦౧౨౩౪౫౬౭౮౯",
+    "012345678901234567890123456789",
 )
 
 # Canonical 16 Latin/Hinglish panic terms (kept separate from Indic terms so
@@ -188,7 +199,7 @@ _PANIC_KEYWORD_PATTERNS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
     ("स्कूल बंद", re.compile(r"स्कूल\s+बंद")),
     ("जल्दी शेयर", re.compile(r"(?:जल्दी|तुरंत)\s+शेयर")),
     # Tamil — accept common compound/plural forms
-    ("ஊரடங்கு", re.compile(r"ஊரடங்கு(?:க்கு|கள்|ம்)?")),
+    ("ஊரடங்கு", re.compile(r"ஊரடங்க(?:ில்|ை|ு(?:க்கு|கள்|ம்)?)")),
     ("குண்டு", re.compile(r"(?:வெடி)?குண்டு(?:வெடிப்பு|கள்)?")),
     ("வெடிப்பு", re.compile(r"வெடிப்பு(?:கள்)?")),
     ("கடத்தல்", re.compile(r"கடத்தல்(?:கள்)?")),
@@ -277,8 +288,10 @@ def is_unicode_word_char(ch: str) -> bool:
 
 
 def normalize_search_text(text: str) -> str:
-    """Normalize stylized Unicode (NFKC) and strip invisible zero-width obfuscators."""
-    return unicodedata.normalize("NFKC", text).translate(_ZERO_WIDTH_OBFUSCATORS)
+    """Normalize stylized Unicode (NFKC), strip invisible obfuscators, and fold Indic digits."""
+    cleaned = unicodedata.normalize("NFKC", text).translate(_ZERO_WIDTH_OBFUSCATORS)
+    cleaned = _ASCII_ZWJ_OBFUSCATOR_RE.sub("", cleaned)
+    return cleaned.translate(_INDIC_DIGIT_TRANS)
 
 
 def match_keyword_patterns(
