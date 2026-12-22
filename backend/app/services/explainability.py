@@ -612,10 +612,14 @@ def generate_fact_card(
 
     client: genai.Client | None = None
     try:
+        # Google's API rejects X-Server-Timeout deadlines under 10s with HTTP 400,
+        # so keep the local httpx timeout tight while sending a >=10s server header.
+        server_timeout_s = max(10, math.ceil(resolved_timeout))
         client = genai.Client(
             api_key=api_key,
             http_options=types.HttpOptions(
                 timeout=timeout_ms,
+                headers={"X-Server-Timeout": str(server_timeout_s)},
                 retry_options=types.HttpRetryOptions(attempts=1),
             ),
         )
