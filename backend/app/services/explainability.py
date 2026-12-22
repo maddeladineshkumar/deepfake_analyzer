@@ -440,38 +440,57 @@ def generate_offline_fact_card(
 _llm_cb_lock = threading.Lock()
 _llm_consecutive_failures: int = 0
 _llm_open_until: float = 0.0
+_llm_half_open_probe: bool = False
 
 
 def reset_llm_circuit_breaker() -> None:
     """Reset Gemini circuit-breaker state (primarily for tests)."""
-    global _llm_consecutive_failures, _llm_open_until
+    global _llm_consecutive_failures, _llm_open_until, _llm_half_open_probe
     with _llm_cb_lock:
         _llm_consecutive_failures = 0
         _llm_open_until = 0.0
+        _llm_half_open_probe = False
 
 
-def _llm_circuit_is_open() -> bool:
-    """Return True if the Gemini circuit breaker is currently open (cooling down)."""
+def _acquire_llm_circuit_slot() -> tuple[bool, bool]:
+    """Return `(allowed, is_probe)` enforcing open cooldown and single-flight half-open probing."""
+    global _llm_half_open_probe
     now = time.monotonic()
     with _llm_cb_lock:
-        return now < _llm_open_until
+        if _llm_open_until > 0.0:
+            if now < _llm_open_until:
+                return False, False
+            if _llm_half_open_probe:
+                return False, False
+            _llm_half_open_probe = True
+            return True, True
+        return True, False
+
+
+def _release_llm_probe() -> None:
+    """Release an in-flight half-open probe slot without altering failure count."""
+    global _llm_half_open_probe
+    with _llm_cb_lock:
+        _llm_half_open_probe = False
 
 
 def _record_llm_success() -> None:
     """Close the circuit breaker and reset consecutive failure count after success."""
-    global _llm_consecutive_failures, _llm_open_until
+    global _llm_consecutive_failures, _llm_open_until, _llm_half_open_probe
     with _llm_cb_lock:
         _llm_consecutive_failures = 0
         _llm_open_until = 0.0
+        _llm_half_open_probe = False
 
 
 def _record_llm_failure() -> None:
     """Increment consecutive failures and open the circuit once threshold is reached."""
-    global _llm_consecutive_failures, _llm_open_until
+    global _llm_consecutive_failures, _llm_open_until, _llm_half_open_probe
     threshold = max(1, int(settings.LLM_CIRCUIT_BREAKER_THRESHOLD))
     cooldown = max(0.0, float(settings.LLM_CIRCUIT_BREAKER_COOLDOWN_SECONDS))
     with _llm_cb_lock:
         _llm_consecutive_failures += 1
+        _llm_half_open_probe = False
         if _llm_consecutive_failures >= threshold:
             _llm_open_until = time.monotonic() + cooldown
             logger.warning(
@@ -581,8 +600,9 @@ def generate_fact_card(
     if not api_key:
         return fallback_card
 
-    if _llm_circuit_is_open():
-        logger.debug("Gemini circuit breaker open; skipping live call for offline fallback.")
+    allowed, is_probe = _acquire_llm_circuit_slot()
+    if not allowed:
+        logger.debug("Gemini circuit breaker open or probing; skipping live call for offline fallback.")
         return fallback_card
 
     raw_timeout = (
@@ -611,6 +631,7 @@ def generate_fact_card(
     )
 
     client: genai.Client | None = None
+    probe_settled = False
     try:
         # Google's API rejects X-Server-Timeout deadlines under 10s with HTTP 400,
         # so keep the local httpx timeout tight while sending a >=10s server header.
@@ -636,6 +657,7 @@ def generate_fact_card(
         if not raw_text or not raw_text.strip():
             logger.warning("Gemini returned empty text; falling back to offline fact card.")
             _record_llm_failure()
+            probe_settled = True
             return fallback_card
 
         card = VernacularFactCard.model_validate_json(raw_text)
@@ -645,6 +667,7 @@ def generate_fact_card(
             return fallback_card
 
         _record_llm_success()
+        probe_settled = True
         # Anchor deterministic fields to the evidence-gated decision engine.
         return VernacularFactCard(
             verdict_category=verdict_category,
@@ -664,6 +687,7 @@ def generate_fact_card(
         return fallback_card
     except (ValueError, RuntimeError, TimeoutError, OSError) as exc:
         _record_llm_failure()
+        probe_settled = True
         logger.warning(
             "Gemini fact card generation failed (%s: %s); using offline fallback.",
             type(exc).__name__,
@@ -672,6 +696,7 @@ def generate_fact_card(
         return fallback_card
     except Exception as exc:  # noqa: BLE001 - guard unknown SDK network/API exceptions cleanly
         _record_llm_failure()
+        probe_settled = True
         logger.warning(
             "Unexpected Gemini SDK error (%s: %s); using offline fallback.",
             type(exc).__name__,
@@ -679,6 +704,8 @@ def generate_fact_card(
         )
         return fallback_card
     finally:
+        if is_probe and not probe_settled:
+            _release_llm_probe()
         if client is not None and hasattr(client, "close"):
             try:
                 client.close()
