@@ -16,32 +16,19 @@ from backend.app.config import settings
 from backend.app.schemas.forensics import AudioSpoofResult, DebunkMatchResult
 from backend.app.schemas.speech_vision import CrossModalResult
 from backend.app.schemas.verdict import RiskLevel, VerdictCategory, VernacularFactCard
+from backend.app.services._text_utils import (
+    CTA_KEYWORDS,
+    PANIC_KEYWORDS_ALL,
+    find_cta_keywords,
+    find_panic_keywords,
+    has_urgency_keyword,
+    normalize_search_text,
+)
 
 logger = logging.getLogger(__name__)
 
-PANIC_TOKENS: Final[tuple[str, ...]] = (
-    "curfew",
-    "bomb",
-    "kidnapping",
-    "riot",
-    "danga",
-    "bacha chor",
-    "blast",
-    "emergency",
-    "attack",
-    "khatra",
-    "warning",
-    "144",
-)
-
-CTA_TOKENS: Final[tuple[str, ...]] = (
-    "share before delete",
-    "forward to all",
-    "sabko bhejo",
-    "viral karo",
-    "jaldi share",
-    "forwarded as received",
-)
+PANIC_TOKENS: Final[tuple[str, ...]] = PANIC_KEYWORDS_ALL
+CTA_TOKENS: Final[tuple[str, ...]] = CTA_KEYWORDS
 
 _DEFAULT_RISK_BY_VERDICT: Final[dict[VerdictCategory, RiskLevel]] = {
     "VERIFIED_AUTHENTIC": "LOW",
@@ -268,17 +255,16 @@ def _normalize_language(language: str | None) -> str:
 
 def compute_pvi(text: str | None, is_forwarded: bool) -> float:
     """Compute the guarded Panic Virality Index (PVI) on a [0.0, 100.0] scale."""
-    safe_text = text or ""
+    safe_text = normalize_search_text(text or "")
     words = safe_text.split()
     n_words = max(1, len(words))
-    text_lower = safe_text.lower()
 
-    n_panic = sum(1 for token in PANIC_TOKENS if token in text_lower)
-    has_cta = 1.0 if any(token in text_lower for token in CTA_TOKENS) else 0.0
+    n_panic = len(find_panic_keywords(safe_text))
+    has_cta = 1.0 if find_cta_keywords(safe_text) else 0.0
     urgency_score = min(
         1.0,
         (safe_text.count("!") * 0.2)
-        + (0.5 if ("urgent" in text_lower or "emergency" in text_lower) else 0.0),
+        + (0.5 if has_urgency_keyword(safe_text) else 0.0),
     )
 
     fwd_component = 40.0 if is_forwarded else 0.0

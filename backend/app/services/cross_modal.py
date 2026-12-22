@@ -15,10 +15,8 @@ import json
 import logging
 import math
 import os
-import re
 import struct
 import threading
-import unicodedata
 import warnings
 from collections.abc import Iterable
 from pathlib import Path
@@ -30,6 +28,15 @@ from PIL import Image, ImageOps
 from backend.app.core.errors import InvalidMediaError
 from backend.app.schemas.speech_vision import CrossModalResult
 from backend.app.services._image_utils import WARNINGS_LOCK, normalize_pil_mode_to_rgb
+from backend.app.services._text_utils import (
+    INDIC_PANIC_KEYWORDS as _INDIC_PANIC_KEYWORDS,
+)
+from backend.app.services._text_utils import (
+    LATIN_PANIC_KEYWORDS,
+    find_panic_keywords,
+    is_unicode_word_char,
+    normalize_search_text,
+)
 
 try:
     import torch
@@ -54,31 +61,8 @@ EMBEDDING_DIM: int = 768
 MAX_IMAGE_PIXELS: int = 50_000_000
 MAX_IMAGE_DIMENSION: int = 12_000
 
-PANIC_KEYWORDS: list[str] = [
-    "curfew", "bomb", "kidnapping", "riot", "danga", "bacha chor",
-    "blast", "emergency", "attack", "khatra", "police", "warning",
-    "144", "jaldi share karo", "dhyan se suno", "schools band",
-]
-
-_PANIC_KEYWORD_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("curfew", re.compile(r"(?<!\w)curfew(?:s)?(?!\w)")),
-    ("bomb", re.compile(r"(?<!\w)bomb(?:s|ed|ing|ings|er|ers)?(?!\w)")),
-    ("kidnapping", re.compile(r"(?<!\w)kidnapping(?:s)?(?!\w)")),
-    ("riot", re.compile(r"(?<!\w)riot(?:s|ed|ing|er|ers)?(?!\w)")),
-    ("danga", re.compile(r"(?<!\w)danga(?!\w)")),
-    ("bacha chor", re.compile(r"(?<!\w)bach{1,2}a[\s-]+chor(?:s)?(?!\w)")),
-    ("blast", re.compile(r"(?<!\w)blast(?:s|ed|ing)?(?!\w)")),
-    ("emergency", re.compile(r"(?<!\w)emergenc(?:y|ies)(?!\w)")),
-    ("attack", re.compile(r"(?<!\w)attack(?:s|ed|ing|er|ers)?(?!\w)")),
-    ("khatra", re.compile(r"(?<!\w)khatra(?!\w)")),
-    ("police", re.compile(r"(?<!\w)police(?!\w)")),
-    ("warning", re.compile(r"(?<!\w)warning(?:s)?(?!\w)")),
-    ("144", re.compile(r"(?<!\w)144(?!\w)")),
-    ("jaldi share karo", re.compile(r"(?<!\w)jaldi\s+share\s+karo(?!\w)")),
-    ("dhyan se suno", re.compile(r"(?<!\w)dhyan\s+se\s+suno(?!\w)")),
-    ("schools band", re.compile(r"(?<!\w)schools\s+band(?!\w)")),
-)
-_ZERO_WIDTH_OBFUSCATORS = str.maketrans("", "", "\u200b\u200e\u200f\u00ad\ufeff")
+PANIC_KEYWORDS: list[str] = list(LATIN_PANIC_KEYWORDS)
+INDIC_PANIC_KEYWORDS: list[str] = list(_INDIC_PANIC_KEYWORDS)
 
 # Shared semantic-visual vocabulary groups for deterministic local cosine fallback
 _VEGETATION_TERMS: frozenset[str] = frozenset(
@@ -523,15 +507,12 @@ def _pool_keyframe_embeddings(image_vectors: np.ndarray) -> np.ndarray:
 
 def _normalize_search_text(text: str) -> str:
     """Normalize stylized Unicode (NFKC) and strip invisible zero-width obfuscators."""
-    return unicodedata.normalize("NFKC", text).translate(_ZERO_WIDTH_OBFUSCATORS)
+    return normalize_search_text(text)
 
 
 def _find_panic_keywords(text: str) -> list[str]:
-    """Find all tokens from PANIC_KEYWORDS present in text (case-insensitive)."""
-    normalized = " ".join(_normalize_search_text(text).lower().split())
-    return [
-        kw for kw, pattern in _PANIC_KEYWORD_PATTERNS if pattern.search(normalized)
-    ]
+    """Find all Latin/Hinglish and native Indic panic keywords present in text."""
+    return find_panic_keywords(text)
 
 
 def _project_image_local(img: Image.Image) -> np.ndarray:
@@ -618,7 +599,7 @@ def _tokenize_unicode(text: str) -> list[str]:
     tokens: list[str] = []
     current: list[str] = []
     for ch in _normalize_search_text(text).lower():
-        if unicodedata.category(ch)[0] in ("L", "N", "M"):
+        if is_unicode_word_char(ch):
             current.append(ch)
         elif current:
             tokens.append("".join(current))
