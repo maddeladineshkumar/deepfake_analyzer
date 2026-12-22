@@ -138,9 +138,31 @@ _CALM_PLEASANT_TERMS: frozenset[str] = frozenset(
     }
 )
 _PROTOBUF_LOAD_LOCK = threading.Lock()
+_TORCH_THREADS_LOCK = threading.Lock()
+_TORCH_INTEROP_CONFIGURED = False
 _TOKEN_EMB_KEY = "text_model.embeddings.token_embedding.weight"
 _LOW_RAM_EMB_THRESHOLD_BYTES = 16 * 1024 * 1024
 _MAX_SAFETENSORS_HEADER_BYTES = 64 * 1024 * 1024
+
+
+def configure_torch_threads(
+    num_threads: int = 2,
+    num_interop_threads: int = 1,
+) -> None:
+    """Cap PyTorch CPU intra-op and inter-op threads safely (idempotent for interop)."""
+    global _TORCH_INTEROP_CONFIGURED
+    if torch is None:
+        return
+    if num_threads >= 1:
+        torch.set_num_threads(int(num_threads))
+    with _TORCH_THREADS_LOCK:
+        if not _TORCH_INTEROP_CONFIGURED and num_interop_threads >= 1:
+            try:
+                torch.set_num_interop_threads(int(num_interop_threads))
+                _TORCH_INTEROP_CONFIGURED = True
+            except RuntimeError as exc:
+                logger.debug("Skipping torch.set_num_interop_threads (%s).", exc)
+                _TORCH_INTEROP_CONFIGURED = True
 
 
 def _trim_glibc_heap() -> None:
@@ -711,6 +733,8 @@ class CrossModalService:
         low_memory: bool = True,
         lazy_text_tower: bool = False,
         lazy_vision_tower: bool = False,
+        torch_num_threads: int | None = None,
+        torch_num_interop_threads: int | None = None,
     ) -> None:
         if (
             isinstance(ooc_threshold, bool)
@@ -741,6 +765,8 @@ class CrossModalService:
         self.low_memory: bool = bool(low_memory)
         self.lazy_text_tower: bool = bool(lazy_text_tower)
         self.lazy_vision_tower: bool = bool(lazy_vision_tower)
+        self.torch_num_threads: int | None = torch_num_threads
+        self.torch_num_interop_threads: int | None = torch_num_interop_threads
         self._lock = threading.Lock()
         self.processor: Any | None = None
         self.model: Any | None = None
@@ -779,6 +805,16 @@ class CrossModalService:
                 "transformers/torch unavailable; activating local cosine fallback."
             )
             return
+
+        if self.torch_num_threads is not None or self.torch_num_interop_threads is not None:
+            configure_torch_threads(
+                num_threads=self.torch_num_threads if self.torch_num_threads is not None else 2,
+                num_interop_threads=(
+                    self.torch_num_interop_threads
+                    if self.torch_num_interop_threads is not None
+                    else 1
+                ),
+            )
 
         load_kwargs: dict[str, Any] = {}
         if self.local_files_only:

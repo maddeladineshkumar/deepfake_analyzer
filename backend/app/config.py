@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     DEEPSEEK_API_KEY: str | None = None
     DEEPSEEK_MODEL: str = "deepseek-chat"
     MAX_CONCURRENT_INFERENCES: int = 3
+    TORCH_NUM_THREADS: int = 2
+    TORCH_NUM_INTEROP_THREADS: int = 1
+    ONNX_INTRA_OP_THREADS: int = 2
+    ASR_CPU_THREADS: int = 2
     MAX_UPLOAD_BYTES: int = 50 * 1024 * 1024
     HAMMING_THRESHOLD: int = 30
     AASIST_SPOOF_THRESHOLD: float = 0.75

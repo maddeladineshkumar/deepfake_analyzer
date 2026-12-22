@@ -9,6 +9,7 @@ sigmoid logit-difference scoring: P(spoof) = sigmoid(logit_0 - logit_1).
 import logging
 import math
 import os
+import threading
 import time
 
 import numpy as np
@@ -246,6 +247,7 @@ class AudioClassifier:
         self._input_name: str = "waveform"
         self._output_name: str = "logits"
         self._using_fallback: bool = True
+        self._run_lock = threading.Lock()
 
         self._initialize_session()
 
@@ -277,6 +279,7 @@ class AudioClassifier:
             session_options = ort.SessionOptions()
             session_options.intra_op_num_threads = self.intra_op_num_threads
             session_options.inter_op_num_threads = 1
+            session_options.enable_cpu_mem_arena = False
             session = ort.InferenceSession(
                 self.model_path,
                 sess_options=session_options,
@@ -303,7 +306,8 @@ class AudioClassifier:
         """Run AASIST-L ONNX inference on a (1, 64600) float32 tensor and return P(spoof)."""
         assert self.session is not None
         input_tensor = np.ascontiguousarray(chunk_1d.reshape(1, FIXED_NUM_SAMPLES), dtype=np.float32)
-        outputs = self.session.run([self._output_name], {self._input_name: input_tensor})  # type: ignore[attr-defined]
+        with self._run_lock:
+            outputs = self.session.run([self._output_name], {self._input_name: input_tensor})  # type: ignore[attr-defined]
         if not outputs:
             raise RuntimeError("ONNX session returned empty outputs")
         logits = np.asarray(outputs[0], dtype=np.float64).reshape(-1)

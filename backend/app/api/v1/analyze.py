@@ -9,6 +9,7 @@ import json
 import logging
 import threading
 import time
+import weakref
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any
@@ -37,9 +38,22 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1", tags=["analysis"])
 
-concurrency_semaphore = asyncio.Semaphore(settings.MAX_CONCURRENT_INFERENCES)
+_semaphores_by_loop: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, asyncio.Semaphore
+] = weakref.WeakKeyDictionary()
 _init_lock = threading.Lock()
 _READ_CHUNK_BYTES = 1024 * 1024  # 1 MiB chunked reads to bound peak upload buffering
+
+
+def get_concurrency_semaphore() -> asyncio.Semaphore:
+    """Lazily create the inference concurrency semaphore inside the active event loop."""
+    loop = asyncio.get_running_loop()
+    with _init_lock:
+        semaphore = _semaphores_by_loop.get(loop)
+        if semaphore is None:
+            semaphore = asyncio.Semaphore(settings.MAX_CONCURRENT_INFERENCES)
+            _semaphores_by_loop[loop] = semaphore
+        return semaphore
 
 
 @dataclass
@@ -72,12 +86,16 @@ def _build_services() -> ServiceContainer:
 
     audio_classifier = AudioClassifier(
         model_path=settings.AASIST_MODEL_PATH,
+        intra_op_num_threads=settings.ONNX_INTRA_OP_THREADS,
         spoof_threshold=settings.AASIST_SPOOF_THRESHOLD,
     )
     if audio_classifier.using_fallback:
         logger.warning("AudioClassifier initialized in acoustic fallback mode.")
 
-    asr_service = ASRService(local_files_only=True)
+    asr_service = ASRService(
+        cpu_threads=settings.ASR_CPU_THREADS,
+        local_files_only=True,
+    )
     if asr_service.using_fallback:
         logger.warning("ASRService initialized in fallback mode.")
 
@@ -86,6 +104,8 @@ def _build_services() -> ServiceContainer:
         ooc_threshold=settings.SIGLIP_OOC_THRESHOLD,
         lazy_text_tower=True,
         lazy_vision_tower=True,
+        torch_num_threads=settings.TORCH_NUM_THREADS,
+        torch_num_interop_threads=settings.TORCH_NUM_INTEROP_THREADS,
     )
     if cross_modal_service.using_fallback:
         logger.info("CrossModalService running offline cosine fallback mode.")
@@ -185,7 +205,7 @@ async def analyze_media(
     finally:
         await file.close()
 
-    async with concurrency_semaphore:
+    async with get_concurrency_semaphore():
         services = await asyncio.to_thread(get_or_init_services, request.app)
 
         media = await asyncio.to_thread(
@@ -260,6 +280,11 @@ async def analyze_media(
                 cross_modal_result.calibrated_similarity
                 if cross_modal_result is not None
                 else None
+            ),
+            has_panic_keywords=(
+                cross_modal_result.has_panic_keywords
+                if cross_modal_result is not None
+                else False
             ),
         )
         verdict_category, auth_score, risk_level, debunk_url = decide_verdict(
