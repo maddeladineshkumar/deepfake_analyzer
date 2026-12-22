@@ -10,14 +10,19 @@ languages) and Silero VAD silence filtering, with deterministic offline fallback
 import atexit
 import logging
 import math
-import multiprocessing
 import os
+import pickle
 import re
+import select
+import struct
+import subprocess
+import sys
 import threading
+import time
 import unicodedata
 import weakref
 from collections.abc import Callable
-from multiprocessing.connection import Connection
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -126,6 +131,9 @@ _WHISPER_LANGUAGE_CODES: frozenset[str] = (
     frozenset(_LANGUAGE_CODES) if _LANGUAGE_CODES else _FALLBACK_WHISPER_LANGUAGES
 )
 _FLOAT32_MAX: float = float(np.finfo(np.float32).max)
+_IPC_HEADER = struct.Struct("!I")
+_IPC_MAX_FRAME_BYTES: int = 128 * 1024 * 1024
+_REPO_ROOT: str = str(Path(__file__).resolve().parents[3])
 _ORIG_WHISPER_MODEL_CLS = WhisperModel
 _ORIG_WHISPER_TRANSCRIBE = (
     getattr(WhisperModel, "transcribe", None) if WhisperModel is not None else None
@@ -324,18 +332,81 @@ def _normalize_waveform(waveform: np.ndarray, sample_rate: int) -> np.ndarray:
     return np.ascontiguousarray(mono, dtype=np.float32)
 
 
-def _asr_subprocess_main(conn: Connection, config: dict[str, Any]) -> None:
+def _write_exact(fd: int, data: bytes) -> None:
+    view = memoryview(data)
+    written = 0
+    total = len(data)
+    while written < total:
+        n = os.write(fd, view[written:])
+        if n <= 0:
+            raise BrokenPipeError("Short write on ASR worker IPC pipe")
+        written += n
+
+
+def _write_frame(fd: int, obj: Any) -> None:
+    payload = pickle.dumps(obj, protocol=pickle.HIGHEST_PROTOCOL)
+    if len(payload) > _IPC_MAX_FRAME_BYTES:
+        raise ValueError(f"ASR IPC frame exceeds limit ({len(payload)} bytes)")
+    _write_exact(fd, _IPC_HEADER.pack(len(payload)))
+    _write_exact(fd, payload)
+
+
+def _read_exact(fd: int, n: int, deadline: float | None = None) -> bytes:
+    chunks: list[bytes] = []
+    remaining = n
+    while remaining > 0:
+        if deadline is not None:
+            timeout = deadline - time.monotonic()
+            if timeout <= 0.0:
+                raise TimeoutError("ASR worker IPC read timed out")
+            ready, _, _ = select.select([fd], [], [], timeout)
+            if not ready:
+                raise TimeoutError("ASR worker IPC read timed out")
+        chunk = os.read(fd, remaining)
+        if not chunk:
+            raise EOFError("ASR worker IPC pipe closed")
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return b"".join(chunks)
+
+
+def _read_frame(fd: int, deadline: float | None = None) -> Any:
+    header = _read_exact(fd, _IPC_HEADER.size, deadline=deadline)
+    (length,) = _IPC_HEADER.unpack(header)
+    if length > _IPC_MAX_FRAME_BYTES:
+        raise ValueError(f"ASR IPC frame exceeds limit ({length} bytes)")
+    payload = _read_exact(fd, length, deadline=deadline)
+    return pickle.loads(payload)
+
+
+def _asr_subprocess_worker_stdio() -> int:
     """
-    Isolated Faster-Whisper worker process.
-    Runs inside a spawned subprocess so wall-clock timeouts can terminate/kill
-    stuck CTranslate2 C++ decodes cleanly without wedging locks or aborting at exit.
+    Isolated Faster-Whisper worker process speaking length-prefixed frames over
+    stdin/stdout (with fd 1 redirected to stderr so C++/Python prints cannot
+    corrupt IPC). Avoids multiprocessing.spawn (<stdin> failures) and
+    resource_tracker semaphore warnings on SIGKILLed timeouts.
     """
-    cpu_threads = int(config.get("cpu_threads", DEFAULT_CPU_THREADS))
-    os.environ.setdefault("CT2_USE_EXPERIMENTAL_PACKED_GEMM", "1")
-    os.environ.setdefault("OMP_NUM_THREADS", str(cpu_threads))
-    os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
-    os.environ.setdefault("MKL_NUM_THREADS", "1")
+    ipc_in_fd = sys.stdin.fileno()
+    ipc_out_fd = os.dup(sys.stdout.fileno())
     try:
+        sys.stdout.flush()
+    except OSError:
+        pass
+    try:
+        os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+        sys.stdout = sys.stderr
+    except OSError:
+        pass
+
+    try:
+        config = _read_frame(ipc_in_fd)
+        if not isinstance(config, dict):
+            raise TypeError(f"Expected worker config dict, got {type(config).__name__}")
+        cpu_threads = int(config.get("cpu_threads", DEFAULT_CPU_THREADS))
+        os.environ.setdefault("CT2_USE_EXPERIMENTAL_PACKED_GEMM", "1")
+        os.environ.setdefault("OMP_NUM_THREADS", str(cpu_threads))
+        os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+        os.environ.setdefault("MKL_NUM_THREADS", "1")
         worker_svc = ASRService(
             model_size_or_path=config["model_size_or_path"],
             device=config["device"],
@@ -350,19 +421,22 @@ def _asr_subprocess_main(conn: Connection, config: dict[str, Any]) -> None:
             decode_timeout_seconds=None,
             use_subprocess=False,
         )
-        conn.send(("ready", not worker_svc.using_fallback))
+        _write_frame(ipc_out_fd, ("ready", not worker_svc.using_fallback))
     except BaseException as exc:  # noqa: BLE001
         try:
-            conn.send(("init_error", f"{type(exc).__name__}: {exc}"))
+            _write_frame(ipc_out_fd, ("init_error", f"{type(exc).__name__}: {exc}"))
         except OSError:
             pass
-        conn.close()
-        return
+        try:
+            os.close(ipc_out_fd)
+        except OSError:
+            pass
+        return 1
 
     try:
         while True:
             try:
-                msg = conn.recv()
+                msg = _read_frame(ipc_in_fd)
             except (EOFError, OSError):
                 break
             if not isinstance(msg, tuple) or not msg:
@@ -399,16 +473,17 @@ def _asr_subprocess_main(conn: Connection, config: dict[str, Any]) -> None:
                             duration_seconds=duration_seconds,
                             lang_hint=lang_hint,
                         )
-                    conn.send(("ok", res.model_dump()))
+                    _write_frame(ipc_out_fd, ("ok", res.model_dump()))
                 except MemoryError:
-                    conn.send(("error", "MemoryError"))
+                    _write_frame(ipc_out_fd, ("error", "MemoryError"))
                 except Exception as exc:  # noqa: BLE001
-                    conn.send(("error", f"{type(exc).__name__}: {exc}"))
+                    _write_frame(ipc_out_fd, ("error", f"{type(exc).__name__}: {exc}"))
     finally:
         try:
-            conn.close()
+            os.close(ipc_out_fd)
         except OSError:
             pass
+    return 0
 
 
 class ASRService:
@@ -513,8 +588,7 @@ class ASRService:
         self._lock = threading.Lock()
         self._lock_guard = threading.Lock()
         self._worker_lock = threading.Lock()
-        self._worker_proc: multiprocessing.process.BaseProcess | None = None
-        self._worker_conn: Connection | None = None
+        self._worker_proc: subprocess.Popen[bytes] | None = None
         self.model: Any | None = None
         self._using_fallback: bool = True
 
@@ -544,31 +618,49 @@ class ASRService:
         }
 
     def _stop_worker_unlocked(self, graceful: bool = True) -> None:
-        conn = self._worker_conn
         proc = self._worker_proc
-        self._worker_conn = None
         self._worker_proc = None
+        if proc is None:
+            return
 
-        if conn is not None:
-            if graceful and proc is not None and proc.is_alive():
+        stdin = proc.stdin
+        stdout = proc.stdout
+
+        if stdin is not None:
+            if graceful and proc.poll() is None:
                 try:
-                    conn.send(("close",))
-                except OSError:
+                    _write_frame(stdin.fileno(), ("close",))
+                except (OSError, ValueError):
                     pass
             try:
-                conn.close()
+                stdin.close()
             except OSError:
                 pass
 
-        if proc is not None:
-            if proc.is_alive():
-                proc.join(timeout=0.5 if graceful else 0.0)
-            if proc.is_alive():
+        if stdout is not None:
+            try:
+                stdout.close()
+            except OSError:
+                pass
+
+        if proc.poll() is None:
+            if graceful:
+                try:
+                    proc.wait(timeout=0.5)
+                except subprocess.TimeoutExpired:
+                    pass
+            if proc.poll() is None:
                 proc.terminate()
-                proc.join(timeout=1.0)
-            if proc.is_alive():
+                try:
+                    proc.wait(timeout=1.0)
+                except subprocess.TimeoutExpired:
+                    pass
+            if proc.poll() is None:
                 proc.kill()
-                proc.join(timeout=2.0)
+                try:
+                    proc.wait(timeout=2.0)
+                except subprocess.TimeoutExpired:
+                    pass
 
     def warmup(self) -> None:
         """Pre-spawn the ASR subprocess worker so the first audio request avoids cold-start latency."""
@@ -578,49 +670,68 @@ class ASRService:
             try:
                 self._ensure_worker_unlocked()
             except Exception as exc:  # noqa: BLE001
-                logger.warning("ASR worker warmup failed (%s); will retry lazily.", exc)
+                logger.warning(
+                    "ASR worker warmup failed (%s: %s); will retry lazily.",
+                    type(exc).__name__,
+                    exc,
+                )
 
     def close(self) -> None:
         """Stop any active ASR subprocess worker cleanly."""
         with self._worker_lock:
             self._stop_worker_unlocked(graceful=True)
 
-    def _ensure_worker_unlocked(self) -> Connection:
+    def _ensure_worker_unlocked(self) -> subprocess.Popen[bytes]:
+        proc = self._worker_proc
         if (
-            self._worker_proc is not None
-            and self._worker_proc.is_alive()
-            and self._worker_conn is not None
+            proc is not None
+            and proc.poll() is None
+            and proc.stdin is not None
+            and proc.stdout is not None
         ):
-            return self._worker_conn
+            return proc
 
         self._stop_worker_unlocked(graceful=False)
-        ctx = multiprocessing.get_context("spawn")
-        parent_conn, child_conn = ctx.Pipe(duplex=True)
-        proc = ctx.Process(
-            target=_asr_subprocess_main,
-            args=(child_conn, self._worker_config()),
-            name="asr-whisper-worker",
-            daemon=True,
-        )
-        proc.start()
-        child_conn.close()
 
-        self._worker_proc = proc
-        self._worker_conn = parent_conn
-
-        init_timeout = max(30.0, float(self.decode_timeout_seconds or 8.0))
-        if not parent_conn.poll(timeout=init_timeout):
-            self._stop_worker_unlocked(graceful=False)
-            raise TimeoutError(
-                f"ASR worker failed to initialize within {init_timeout:.1f}s"
+        worker_env = os.environ.copy()
+        existing_pp = worker_env.get("PYTHONPATH", "")
+        if _REPO_ROOT not in existing_pp.split(os.pathsep):
+            worker_env["PYTHONPATH"] = (
+                f"{_REPO_ROOT}{os.pathsep}{existing_pp}" if existing_pp else _REPO_ROOT
             )
-        msg = parent_conn.recv()
+        worker_env.setdefault("CT2_USE_EXPERIMENTAL_PACKED_GEMM", "1")
+        worker_env.setdefault("OMP_NUM_THREADS", str(self.cpu_threads))
+        worker_env.setdefault("OPENBLAS_NUM_THREADS", "1")
+        worker_env.setdefault("MKL_NUM_THREADS", "1")
+
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "backend.app.services.asr_service", "--worker"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=None,
+            env=worker_env,
+            close_fds=True,
+        )
+        self._worker_proc = proc
+
+        assert proc.stdin is not None and proc.stdout is not None
+        init_timeout = max(30.0, float(self.decode_timeout_seconds or 8.0))
+        deadline = time.monotonic() + init_timeout
+        try:
+            _write_frame(proc.stdin.fileno(), self._worker_config())
+            msg = _read_frame(proc.stdout.fileno(), deadline=deadline)
+        except Exception as exc:
+            self._stop_worker_unlocked(graceful=False)
+            raise RuntimeError(
+                f"ASR worker failed to initialize: {type(exc).__name__}: {exc}"
+            ) from exc
+
         if not isinstance(msg, tuple) or not msg or msg[0] != "ready":
             detail = msg[1] if isinstance(msg, tuple) and len(msg) > 1 else msg
             self._stop_worker_unlocked(graceful=False)
             raise RuntimeError(f"ASR worker initialization failed: {detail}")
         self._using_fallback = not bool(msg[1])
-        return parent_conn
+        return proc
 
     @property
     def using_fallback(self) -> bool:
@@ -940,26 +1051,38 @@ class ASRService:
         timeout = self.decode_timeout_seconds
         with self._worker_lock:
             try:
-                conn = self._ensure_worker_unlocked()
-                conn.send(("transcribe", samples_16k, duration_seconds, lang_hint))
-                if timeout is not None and not conn.poll(timeout=timeout):
-                    logger.warning(
-                        "Faster-Whisper decode exceeded %.2fs wall-clock timeout; killing worker subprocess and returning FAILED.",
-                        timeout,
-                    )
-                    self._stop_worker_unlocked(graceful=False)
-                    return ASRResult(
-                        detected_language="unknown",
-                        language_probability=0.0,
-                        transcript="",
-                        english_translation="",
-                        duration_seconds=duration_seconds,
-                        has_speech=False,
-                        status="FAILED",
-                    )
-                msg = conn.recv()
-            except (EOFError, BrokenPipeError, OSError, TimeoutError) as exc:
-                logger.error("ASR worker subprocess error: %s", exc)
+                proc = self._ensure_worker_unlocked()
+                assert proc.stdin is not None and proc.stdout is not None
+                _write_frame(
+                    proc.stdin.fileno(),
+                    ("transcribe", samples_16k, duration_seconds, lang_hint),
+                )
+                deadline = (
+                    (time.monotonic() + timeout) if timeout is not None else None
+                )
+                msg = _read_frame(proc.stdout.fileno(), deadline=deadline)
+            except TimeoutError:
+                logger.warning(
+                    "Faster-Whisper decode exceeded %.2fs wall-clock timeout; killing worker subprocess and returning FAILED.",
+                    float(timeout or 0.0),
+                )
+                self._stop_worker_unlocked(graceful=False)
+                return ASRResult(
+                    detected_language="unknown",
+                    language_probability=0.0,
+                    transcript="",
+                    english_translation="",
+                    duration_seconds=duration_seconds,
+                    has_speech=False,
+                    status="FAILED",
+                )
+            except MemoryError:
+                self._stop_worker_unlocked(graceful=False)
+                raise
+            except (EOFError, BrokenPipeError, OSError) as exc:
+                logger.error(
+                    "ASR worker subprocess error (%s: %s)", type(exc).__name__, exc
+                )
                 self._stop_worker_unlocked(graceful=False)
                 return ASRResult(
                     detected_language="unknown",
@@ -971,7 +1094,11 @@ class ASRService:
                     status="FAILED",
                 )
             except Exception as exc:  # noqa: BLE001
-                logger.error("Faster-Whisper subprocess transcription failed: %s", exc)
+                logger.error(
+                    "Faster-Whisper subprocess transcription failed (%s: %s)",
+                    type(exc).__name__,
+                    exc,
+                )
                 self._stop_worker_unlocked(graceful=False)
                 return ASRResult(
                     detected_language="unknown",
@@ -1238,3 +1365,7 @@ class ASRService:
             raise holder["exc"]
         result: ASRResult = holder["result"]
         return result
+
+
+if __name__ == "__main__" and "--worker" in sys.argv[1:]:
+    raise SystemExit(_asr_subprocess_worker_stdio())

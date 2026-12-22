@@ -10,6 +10,8 @@ Phase 1b regression tests covering:
 from __future__ import annotations
 
 import asyncio
+import subprocess
+import sys
 import threading
 import time
 from types import SimpleNamespace
@@ -273,3 +275,64 @@ def test_ffmpeg_errno_stripped_from_error_detail() -> None:
     body = resp.json()
     assert "[Errno" not in body.get("detail", "")
     assert "1094995529" not in body.get("detail", "")
+
+
+def test_asr_subprocess_worker_spawns_from_stdin_and_closes_cleanly() -> None:
+    """Stdio subprocess worker must work from <stdin> without resource_tracker warnings."""
+    script = (
+        "from backend.app.services.asr_service import ASRService\n"
+        "svc = ASRService(model_size_or_path='tiny', cpu_threads=1, local_files_only=True)\n"
+        "svc.warmup()\n"
+        "assert svc._worker_proc is not None and svc._worker_proc.poll() is None\n"
+        "svc.close()\n"
+        "assert svc._worker_proc is None\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-"],
+        input=script,
+        capture_output=True,
+        text=True,
+        timeout=30.0,
+        check=False,
+    )
+    assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
+    assert "<stdin>" not in proc.stderr
+    assert "leaked semaphore" not in proc.stderr
+
+
+def test_asr_subprocess_timeout_and_memory_error_handling() -> None:
+    """_transcribe_subprocess must kill timed-out workers and propagate MemoryError."""
+    svc = ASRService(model_size_or_path=None, decode_timeout_seconds=0.4)
+    svc._use_subprocess = True
+
+    wav = np.full(16000, 0.1, dtype=np.float32)
+    stop_calls: list[bool] = []
+    fake_proc = SimpleNamespace(
+        stdin=SimpleNamespace(fileno=lambda: 1),
+        stdout=SimpleNamespace(fileno=lambda: 2),
+        poll=lambda: None,
+    )
+
+    def _fake_stop(*, graceful: bool = True) -> None:
+        stop_calls.append(graceful)
+
+    with (
+        patch.object(svc, "_ensure_worker_unlocked", return_value=fake_proc),
+        patch.object(asr_mod, "_write_frame"),
+        patch.object(asr_mod, "_read_frame", side_effect=TimeoutError("timed out")),
+        patch.object(svc, "_stop_worker_unlocked", side_effect=_fake_stop),
+    ):
+        res = svc.transcribe_audio(wav, sample_rate=16000)
+    assert res.status == "FAILED"
+    assert stop_calls == [False]
+
+    stop_calls.clear()
+    with (
+        patch.object(svc, "_ensure_worker_unlocked", return_value=fake_proc),
+        patch.object(asr_mod, "_write_frame"),
+        patch.object(asr_mod, "_read_frame", side_effect=MemoryError("oom")),
+        patch.object(svc, "_stop_worker_unlocked", side_effect=_fake_stop),
+        pytest.raises(MemoryError),
+    ):
+        svc.transcribe_audio(wav, sample_rate=16000)
+    assert stop_calls == [False]
