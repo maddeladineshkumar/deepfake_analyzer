@@ -8,15 +8,20 @@ enforcing a 64-token max_length guard with overlapping word chunking, L2 keyfram
 pooling, calibrated temperature logit scoring, and multilingual panic keyword detection.
 """
 
+import ctypes
+import gc
 import hashlib
+import json
 import logging
 import math
 import os
 import re
+import struct
 import threading
 import unicodedata
 import warnings
 from collections.abc import Iterable
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -28,9 +33,10 @@ from backend.app.services._image_utils import WARNINGS_LOCK, normalize_pil_mode_
 
 try:
     import torch
-    from transformers import AutoModel, AutoProcessor
+    from transformers import AutoConfig, AutoModel, AutoProcessor
 except ImportError:  # pragma: no cover - runtime guard if torch/transformers missing
     torch = None  # type: ignore[assignment]
+    AutoConfig = None  # type: ignore[assignment,misc]
     AutoModel = None  # type: ignore[assignment,misc]
     AutoProcessor = None  # type: ignore[assignment,misc]
 
@@ -148,6 +154,222 @@ _CALM_PLEASANT_TERMS: frozenset[str] = frozenset(
     }
 )
 _PROTOBUF_LOAD_LOCK = threading.Lock()
+_TOKEN_EMB_KEY = "text_model.embeddings.token_embedding.weight"
+_LOW_RAM_EMB_THRESHOLD_BYTES = 16 * 1024 * 1024
+
+
+def _trim_glibc_heap() -> None:
+    """Ask glibc to release freed top-of-heap arenas back to the OS (Linux no-op elsewhere)."""
+    try:
+        libc = ctypes.CDLL("libc.so.6")
+        if hasattr(libc, "malloc_trim"):
+            libc.malloc_trim(0)
+    except OSError:
+        pass
+
+
+def _read_safetensors_header(path: Path) -> tuple[int, dict[str, Any]]:
+    """Read the JSON header and payload base offset of a safetensors file."""
+    with path.open("rb") as fh:
+        raw_len = fh.read(8)
+        if len(raw_len) != 8:
+            raise ValueError(f"Truncated safetensors header in {path}")
+        header_len = struct.unpack("<Q", raw_len)[0]
+        header_bytes = fh.read(header_len)
+        if len(header_bytes) != header_len:
+            raise ValueError(f"Truncated safetensors metadata in {path}")
+    return 8 + header_len, json.loads(header_bytes.decode("utf-8"))
+
+
+def _resolve_local_safetensors(model_name: str, local_files_only: bool) -> Path | None:
+    """Resolve `model.safetensors` for a local directory or cached HF repo."""
+    candidate_dir = Path(model_name)
+    if candidate_dir.is_dir():
+        sf = candidate_dir / "model.safetensors"
+        return sf if sf.is_file() else None
+    try:
+        from huggingface_hub import hf_hub_download
+
+        resolved = hf_hub_download(
+            repo_id=model_name,
+            filename="model.safetensors",
+            local_files_only=local_files_only,
+        )
+        sf = Path(resolved)
+        return sf if sf.is_file() else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _materialize_meta_buffers(module: Any) -> None:
+    """Replace any non-persistent meta buffers (e.g., position_ids) on CPU."""
+    assert torch is not None
+    for name, buf in list(module.named_buffers()):
+        if buf.device.type != "meta":
+            continue
+        parts = name.split(".")
+        target = module
+        for part in parts[:-1]:
+            target = getattr(target, part)
+        leaf = parts[-1]
+        if leaf == "position_ids":
+            target.register_buffer(
+                leaf,
+                torch.arange(buf.shape[-1], dtype=buf.dtype).expand(buf.shape).clone(),
+                persistent=False,
+            )
+        else:
+            target.register_buffer(
+                leaf,
+                torch.zeros(buf.shape, dtype=buf.dtype),
+                persistent=False,
+            )
+
+
+def _create_pread_embedding_class() -> type[Any]:
+    """Lazily define torch.nn.Module subclass backed by stateless os.pread lookups."""
+    assert torch is not None
+
+    _dtype_map: dict[str, tuple[Any, int]] = {
+        "F32": (torch.float32, 4),
+        "BF16": (torch.bfloat16, 2),
+        "F16": (torch.float16, 2),
+    }
+
+    class _PreadTokenEmbedding(torch.nn.Module):
+        """
+        Read only the requested token embedding rows from `model.safetensors`
+        via stateless `os.pread`, avoiding a resident 768 MiB fp32 table and
+        avoiding persistent mmap page-cache bloat.
+        """
+
+        def __init__(
+            self,
+            safetensors_path: Path,
+            base_offset: int,
+            meta: dict[str, Any],
+            out_dtype: Any,
+        ) -> None:
+            super().__init__()
+            dtype_str = str(meta["dtype"])
+            if dtype_str not in _dtype_map:
+                raise ValueError(f"Unsupported embedding dtype: {dtype_str}")
+            src_dtype, elem_bytes = _dtype_map[dtype_str]
+            shape = meta["shape"]
+            self.num_embeddings = int(shape[0])
+            self.embedding_dim = int(shape[1])
+            self._src_dtype = src_dtype
+            self._out_dtype = out_dtype
+            self._row_bytes = self.embedding_dim * elem_bytes
+            self._tensor_offset = base_offset + int(meta["data_offsets"][0])
+            self._fd = os.open(str(safetensors_path), os.O_RDONLY)
+
+        def close(self) -> None:
+            if getattr(self, "_fd", -1) >= 0:
+                try:
+                    os.close(self._fd)
+                except OSError:
+                    pass
+                self._fd = -1
+
+        def __del__(self) -> None:
+            self.close()
+
+        def forward(self, input_ids: Any) -> Any:
+            flat_ids = input_ids.reshape(-1).to(dtype=torch.long).tolist()
+            unique_ids: dict[int, int] = {}
+            rows_buf = bytearray(len(flat_ids) * self._row_bytes)
+            cache_rows: dict[int, bytes] = {}
+            for pos, raw_idx in enumerate(flat_ids):
+                idx = int(raw_idx)
+                if idx < 0 or idx >= self.num_embeddings:
+                    raise IndexError(
+                        f"Token id {idx} out of range [0, {self.num_embeddings})"
+                    )
+                row = cache_rows.get(idx)
+                if row is None:
+                    row = os.pread(
+                        self._fd,
+                        self._row_bytes,
+                        self._tensor_offset + idx * self._row_bytes,
+                    )
+                    if len(row) != self._row_bytes:
+                        raise OSError(
+                            f"Short pread for token id {idx}: {len(row)}/{self._row_bytes}"
+                        )
+                    cache_rows[idx] = row
+                    unique_ids[idx] = pos
+                start = pos * self._row_bytes
+                rows_buf[start : start + self._row_bytes] = row
+            tensor = torch.frombuffer(rows_buf, dtype=self._src_dtype).reshape(
+                *input_ids.shape, self.embedding_dim
+            )
+            return tensor.to(dtype=self._out_dtype)
+
+    return _PreadTokenEmbedding
+
+
+def _load_siglip_low_ram(
+    model_name: str,
+    local_files_only: bool,
+    target_dtype: Any,
+    lazy_text_tower: bool,
+) -> tuple[Any, Path | None, Any | None]:
+    """
+    Load SigLIP directly on `meta` device, bind the huge multilingual token
+    embedding table to stateless `os.pread`, and materialize remaining weights
+    in `target_dtype` (default `bfloat16`). Returns `(model, sf_path, dtype)`
+    or `(None, None, None)` if low-RAM path does not apply.
+    """
+    assert AutoConfig is not None and AutoModel is not None and torch is not None
+    sf_path = _resolve_local_safetensors(model_name, local_files_only)
+    if sf_path is None:
+        return None, None, None
+
+    try:
+        from safetensors import safe_open
+
+        base_offset, header = _read_safetensors_header(sf_path)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Low-RAM safetensors header probe skipped (%s).", exc)
+        return None, None, None
+
+    emb_meta = header.get(_TOKEN_EMB_KEY)
+    if not isinstance(emb_meta, dict):
+        return None, None, None
+    data_offsets = emb_meta.get("data_offsets")
+    if not isinstance(data_offsets, list) or len(data_offsets) != 2:
+        return None, None, None
+    emb_bytes = int(data_offsets[1]) - int(data_offsets[0])
+    if emb_bytes < _LOW_RAM_EMB_THRESHOLD_BYTES:
+        return None, None, None
+
+    cfg = AutoConfig.from_pretrained(model_name, local_files_only=local_files_only)
+    with torch.device("meta"):
+        model = AutoModel.from_config(cfg).eval()
+
+    pread_cls = _create_pread_embedding_class()
+    pread_emb = pread_cls(sf_path, base_offset, emb_meta, out_dtype=target_dtype)
+    model.text_model.embeddings.token_embedding = pread_emb
+
+    state_dict: dict[str, Any] = {}
+    with safe_open(str(sf_path), framework="pt", device="cpu") as sf:
+        for key in sf.keys():
+            if key == _TOKEN_EMB_KEY:
+                continue
+            if lazy_text_tower and key.startswith("text_model."):
+                continue
+            tensor = sf.get_tensor(key)
+            if tensor.is_floating_point():
+                state_dict[key] = tensor.to(dtype=target_dtype)
+            else:
+                state_dict[key] = tensor.clone()
+
+    model.load_state_dict(state_dict, strict=False, assign=True)
+    del state_dict
+    _materialize_meta_buffers(model)
+    gc.collect()
+    return model, sf_path, target_dtype
 
 
 def _sigmoid(x: float) -> float:
@@ -486,7 +708,9 @@ class CrossModalService:
         model_name: str | None = DEFAULT_MODEL_NAME,
         local_files_only: bool | None = None,
         ooc_threshold: float = OOC_SIMILARITY_THRESHOLD,
-        quantize_int8: bool = True,
+        quantize_int8: bool = False,
+        low_memory: bool = True,
+        lazy_text_tower: bool = False,
     ) -> None:
         if (
             isinstance(ooc_threshold, bool)
@@ -514,9 +738,13 @@ class CrossModalService:
 
         self.ooc_threshold: float = float(ooc_threshold)
         self.quantize_int8: bool = bool(quantize_int8)
+        self.low_memory: bool = bool(low_memory)
+        self.lazy_text_tower: bool = bool(lazy_text_tower)
         self._lock = threading.Lock()
         self.processor: Any | None = None
         self.model: Any | None = None
+        self._safetensors_path: Path | None = None
+        self._model_dtype: Any | None = None
         self._using_fallback: bool = True
 
         self._initialize_model()
@@ -545,19 +773,34 @@ class CrossModalService:
 
         try:
             processor = _load_siglip_processor(self.model_name, load_kwargs)
-            model = AutoModel.from_pretrained(self.model_name, **load_kwargs)
-            model.eval()
-            if self.quantize_int8 and isinstance(model, torch.nn.Module):
-                try:
-                    model = torch.ao.quantization.quantize_dynamic(
-                        model, {torch.nn.Linear}, dtype=torch.qint8
-                    )
-                except Exception as q_exc:  # noqa: BLE001
-                    logger.debug(
-                        "SigLIP dynamic INT8 quantization skipped (%s).", q_exc
-                    )
+            model: Any | None = None
+            sf_path: Path | None = None
+            model_dtype: Any | None = None
+
+            if self.low_memory and not self.quantize_int8:
+                model, sf_path, model_dtype = _load_siglip_low_ram(
+                    self.model_name,
+                    local_files_only=self.local_files_only,
+                    target_dtype=torch.bfloat16,
+                    lazy_text_tower=self.lazy_text_tower,
+                )
+
+            if model is None:
+                model = AutoModel.from_pretrained(self.model_name, **load_kwargs)
+                model.eval()
+                if self.quantize_int8 and isinstance(model, torch.nn.Module):
+                    try:
+                        model = torch.ao.quantization.quantize_dynamic(
+                            model, {torch.nn.Linear}, dtype=torch.qint8
+                        )
+                    except Exception as q_exc:  # noqa: BLE001
+                        logger.debug(
+                            "SigLIP dynamic INT8 quantization skipped (%s).", q_exc
+                        )
             self.processor = processor
             self.model = model
+            self._safetensors_path = sf_path
+            self._model_dtype = model_dtype
             self._using_fallback = False
         except MemoryError:
             raise
@@ -570,7 +813,55 @@ class CrossModalService:
             )
             self.processor = None
             self.model = None
+            self._safetensors_path = None
+            self._model_dtype = None
             self._using_fallback = True
+
+    def _load_text_tower_weights(self) -> list[str]:
+        """Materialize `text_model.*` weights (excluding token_embedding) from safetensors."""
+        assert torch is not None and self.model is not None and self._safetensors_path is not None
+        from safetensors import safe_open
+
+        target_dtype = self._model_dtype or torch.bfloat16
+        loaded_keys: list[str] = []
+        state_dict: dict[str, Any] = {}
+        with safe_open(str(self._safetensors_path), framework="pt", device="cpu") as sf:
+            for key in sf.keys():
+                if key == _TOKEN_EMB_KEY or not key.startswith("text_model."):
+                    continue
+                tensor = sf.get_tensor(key)
+                state_dict[key] = (
+                    tensor.to(dtype=target_dtype)
+                    if tensor.is_floating_point()
+                    else tensor.clone()
+                )
+                loaded_keys.append(key)
+        self.model.load_state_dict(state_dict, strict=False, assign=True)
+        del state_dict
+        _materialize_meta_buffers(self.model.text_model)
+        return loaded_keys
+
+    def _release_text_tower_weights(self, loaded_keys: list[str]) -> None:
+        """Return lazy text tower parameters back to `meta` device to free RSS."""
+        assert torch is not None and self.model is not None
+        for key in loaded_keys:
+            parts = key.split(".")
+            parent = self.model
+            for part in parts[:-1]:
+                parent = getattr(parent, part)
+            leaf = parts[-1]
+            param = getattr(parent, leaf, None)
+            if param is not None and isinstance(param, torch.nn.Parameter):
+                setattr(
+                    parent,
+                    leaf,
+                    torch.nn.Parameter(
+                        torch.empty(param.shape, dtype=param.dtype, device="meta"),
+                        requires_grad=False,
+                    ),
+                )
+        gc.collect()
+        _trim_glibc_heap()
 
     def _encode_siglip(
         self,
@@ -587,6 +878,15 @@ class CrossModalService:
             image_inputs = self.processor(
                 images=keyframes, return_tensors="pt"
             )
+            if self._model_dtype is not None:
+                image_inputs = {
+                    k: (
+                        v.to(dtype=self._model_dtype)
+                        if hasattr(v, "is_floating_point") and v.is_floating_point()
+                        else v
+                    )
+                    for k, v in image_inputs.items()
+                }
             image_features = self.model.get_image_features(**image_inputs)
 
             text_inputs = self.processor(
@@ -596,7 +896,14 @@ class CrossModalService:
                 padding="max_length",
                 return_tensors="pt",
             )
-            text_features = self.model.get_text_features(**text_inputs)
+            lazy_keys: list[str] = []
+            if self.lazy_text_tower and self._safetensors_path is not None:
+                lazy_keys = self._load_text_tower_weights()
+            try:
+                text_features = self.model.get_text_features(**text_inputs)
+            finally:
+                if lazy_keys:
+                    self._release_text_tower_weights(lazy_keys)
 
         img_np = (
             image_features.detach()

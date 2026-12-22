@@ -84,9 +84,17 @@ def _build_services() -> ServiceContainer:
     cross_modal_service = CrossModalService(
         local_files_only=True,
         ooc_threshold=settings.SIGLIP_OOC_THRESHOLD,
+        lazy_text_tower=True,
     )
     if cross_modal_service.using_fallback:
         logger.info("CrossModalService running offline cosine fallback mode.")
+    else:
+        logger.info(
+            "CrossModalService loaded real SigLIP (%s, low_memory=%s, lazy_text_tower=%s).",
+            cross_modal_service.model_name,
+            cross_modal_service.low_memory,
+            cross_modal_service.lazy_text_tower,
+        )
 
     return ServiceContainer(
         matcher=matcher,
