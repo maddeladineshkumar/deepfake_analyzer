@@ -39,9 +39,20 @@ def _sanitize_error_text(text: str) -> str:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Warm up inference engines once at startup without blocking on remote downloads."""
-    await asyncio.to_thread(get_or_init_services, app)
-    yield
+    """Warm up inference engines once at startup and close native resources on shutdown."""
+    services = await asyncio.to_thread(get_or_init_services, app)
+    try:
+        yield
+    finally:
+        close_fn = getattr(services.cross_modal_service, "close", None)
+        if callable(close_fn):
+            try:
+                await asyncio.to_thread(close_fn)
+            except Exception as exc:  # noqa: BLE001 - shutdown cleanup must not raise
+                logger.warning(
+                    "CrossModalService.close() failed during shutdown (%s).",
+                    type(exc).__name__,
+                )
 
 
 app = FastAPI(title=settings.APP_NAME, lifespan=lifespan)
