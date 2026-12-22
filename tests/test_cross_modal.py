@@ -980,3 +980,85 @@ def test_real_siglip_cached_weights_end_to_end() -> None:
     assert svc_resident.using_fallback is False
     res_res = svc_resident.evaluate_alignment([img], long_text)
     assert res_res.raw_similarity == pytest.approx(res_long.raw_similarity, abs=1e-4)
+
+    # Verify both-towers lazy mode matches resident scores and releases weights back to meta
+    svc_both_lazy = CrossModalService(
+        model_name=cm_mod.DEFAULT_MODEL_NAME,
+        local_files_only=True,
+        ooc_threshold=cm_mod.OOC_SIMILARITY_THRESHOLD,
+        lazy_text_tower=True,
+        lazy_vision_tower=True,
+    )
+    assert svc_both_lazy.using_fallback is False
+    res_both = svc_both_lazy.evaluate_alignment([img], long_text)
+    assert res_both.raw_similarity == pytest.approx(res_res.raw_similarity, abs=1e-4)
+
+    assert svc_both_lazy.model is not None
+    assert all(
+        p.device.type == "meta"
+        for p in svc_both_lazy.model.vision_model.parameters()
+    )
+    assert all(
+        p.device.type == "meta"
+        for name, p in svc_both_lazy.model.text_model.named_parameters()
+        if "token_embedding" not in name
+    )
+
+    # Empty input_ids must return an empty tensor instead of crashing torch.frombuffer
+    import torch
+
+    emb = svc_both_lazy.model.text_model.embeddings.token_embedding
+    empty_out = emb(torch.empty((1, 0), dtype=torch.long))
+    assert tuple(empty_out.shape) == (1, 0, emb.embedding_dim)
+    assert empty_out.dtype == torch.bfloat16
+
+    # Deterministic close() closes the underlying pread fd
+    svc_both_lazy.close()
+    with pytest.raises(OSError, match="closed"):
+        emb(torch.tensor([[1]], dtype=torch.long))
+
+    svc.close()
+    svc_resident.close()
+
+
+def test_read_safetensors_header_rejects_oversized_length(tmp_path: Path) -> None:
+    """Corrupt safetensors prefix claiming a huge header must raise ValueError immediately."""
+    import struct
+
+    bad_file = tmp_path / "model.safetensors"
+    bad_file.write_bytes(struct.pack("<Q", 10 * 1024**3) + b"{}")
+    with pytest.raises(ValueError, match="too large"):
+        cm_mod._read_safetensors_header(bad_file)
+
+
+def test_lazy_tower_partial_load_failure_releases_params() -> None:
+    """If get_image_features or _load_tower_weights fails partway, loaded params return to meta."""
+    sf_path = cm_mod._resolve_local_safetensors(
+        cm_mod.DEFAULT_MODEL_NAME, local_files_only=True
+    )
+    if sf_path is None:
+        pytest.skip(
+            f"Real SigLIP weights not present locally for {cm_mod.DEFAULT_MODEL_NAME}"
+        )
+
+    svc = CrossModalService(
+        model_name=cm_mod.DEFAULT_MODEL_NAME,
+        local_files_only=True,
+        lazy_text_tower=True,
+        lazy_vision_tower=True,
+    )
+    assert svc.model is not None
+    orig_loader = svc._load_tower_weights
+
+    def _boom_loader(prefix: str, loaded_keys: list[str]) -> None:
+        if prefix == "vision_model.":
+            orig_loader(prefix, loaded_keys)
+            raise RuntimeError("simulated mid-load failure")
+        orig_loader(prefix, loaded_keys)
+
+    img = Image.new("RGB", (64, 64), (20, 140, 40))
+    with mock.patch.object(svc, "_load_tower_weights", side_effect=_boom_loader):
+        res = svc.evaluate_alignment([img], "A green park")
+    assert res.status == "FAILED"
+    assert all(p.device.type == "meta" for p in svc.model.vision_model.parameters())
+    svc.close()
