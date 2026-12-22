@@ -1,0 +1,171 @@
+.stepper-grid {
+  margin-top: 0.9rem;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.7rem;
+}
+
+.stepper-card {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-top: 4px solid var(--brand);
+  border-radius: var(--radius-sm);
+  padding: 0.85rem;
+}
+
+.stepper-number {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--brand-deep);
+  color: #ffffff;
+  font-size: 0.8rem;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  margin-bottom: 0.45rem;
+}
+
+.stepper-name {
+  font-weight: 800;
+  font-size: 0.92rem;
+  color: var(--text);
+}
+
+.stepper-detail {
+  margin: 0.25rem 0 0;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.telemetry-stats {
+  margin-top: 1rem;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.8rem;
+}
+
+.stat-box {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.85rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.stat-box-warn {
+  background: #fffbeb;
+  border-color: #fcd34d;
+}
+
+.stat-label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.stat-value {
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.stat-sub {
+  font-size: 0.78rem;
+  color: #92400e;
+}
+
+/* Charts grid */
+.charts-grid {
+  margin-top: 1rem;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.chart-card {
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  overflow: hidden;
+}
+
+.chart-card:first-child {
+  grid-column: 1 / -1;
+}
+
+.chart-image {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #ffffff;
+}
+
+.chart-card figcaption {
+  padding: 0.75rem 0.9rem;
+  border-top: 1px solid var(--border);
+  background: var(--surface-alt);
+}
+
+.chart-card figcaption strong {
+  font-size: 0.92rem;
+}
+
+.chart-card figcaption p {
+  margin: 0.25rem 0 0;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+/* Safety guide */
+.guide-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.guide-card h3 {
+  margin: 0.35rem 0 0.45rem;
+  font-size: 1.05rem;
+}
+
+.guide-card p {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--text-muted);
+}
+
+.guide-icon {
+  font-size: 1.6rem;
+}
+
+.safety-list {
+  margin: 0.25rem 0 0;
+  padding-left: 1.15rem;
+  font-size: 0.86rem;
+  color: var(--text-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+@media (max-width: 1024px) {
+  .stepper-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .telemetry-stats,
+  .guide-grid,
+  .charts-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 560px) {
+  .stepper-grid {
+    grid-template-columns: 1fr;
+  }
+}
