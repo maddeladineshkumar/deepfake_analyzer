@@ -6,6 +6,8 @@ for WhatsApp Panic Shield.
 import logging
 import math
 import os
+import threading
+import time
 from typing import Final
 
 from google import genai
@@ -435,6 +437,56 @@ def generate_offline_fact_card(
     )
 
 
+_llm_cb_lock = threading.Lock()
+_llm_consecutive_failures: int = 0
+_llm_open_until: float = 0.0
+
+
+def reset_llm_circuit_breaker() -> None:
+    """Reset Gemini circuit-breaker state (primarily for tests)."""
+    global _llm_consecutive_failures, _llm_open_until
+    with _llm_cb_lock:
+        _llm_consecutive_failures = 0
+        _llm_open_until = 0.0
+
+
+def _llm_circuit_is_open() -> bool:
+    """Return True if the Gemini circuit breaker is currently open (cooling down)."""
+    now = time.monotonic()
+    with _llm_cb_lock:
+        return now < _llm_open_until
+
+
+def _record_llm_success() -> None:
+    """Close the circuit breaker and reset consecutive failure count after success."""
+    global _llm_consecutive_failures, _llm_open_until
+    with _llm_cb_lock:
+        _llm_consecutive_failures = 0
+        _llm_open_until = 0.0
+
+
+def _record_llm_failure() -> None:
+    """Increment consecutive failures and open the circuit once threshold is reached."""
+    global _llm_consecutive_failures, _llm_open_until
+    threshold = max(1, int(settings.LLM_CIRCUIT_BREAKER_THRESHOLD))
+    cooldown = max(0.0, float(settings.LLM_CIRCUIT_BREAKER_COOLDOWN_SECONDS))
+    with _llm_cb_lock:
+        _llm_consecutive_failures += 1
+        if _llm_consecutive_failures >= threshold:
+            _llm_open_until = time.monotonic() + cooldown
+            logger.warning(
+                "Gemini circuit breaker opened for %.1fs after %d consecutive failures.",
+                cooldown,
+                _llm_consecutive_failures,
+            )
+
+
+def _redact_secret(message: str, secret: str | None) -> str:
+    """Strip secret token values and bound message length before logging."""
+    cleaned = message.replace(secret, "[REDACTED]") if secret else message
+    return cleaned.replace("\n", " ")[:300]
+
+
 def _resolve_gemini_api_key() -> str | None:
     """Read GEMINI_API_KEY at call time so test env overrides take immediate effect."""
     if "GEMINI_API_KEY" in os.environ:
@@ -529,6 +581,10 @@ def generate_fact_card(
     if not api_key:
         return fallback_card
 
+    if _llm_circuit_is_open():
+        logger.debug("Gemini circuit breaker open; skipping live call for offline fallback.")
+        return fallback_card
+
     raw_timeout = (
         settings.LLM_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
     )
@@ -575,6 +631,7 @@ def generate_fact_card(
         raw_text = response.text
         if not raw_text or not raw_text.strip():
             logger.warning("Gemini returned empty text; falling back to offline fact card.")
+            _record_llm_failure()
             return fallback_card
 
         card = VernacularFactCard.model_validate_json(raw_text)
@@ -583,6 +640,7 @@ def generate_fact_card(
             logger.warning("Gemini returned incomplete fact card fields; falling back to offline card.")
             return fallback_card
 
+        _record_llm_success()
         # Anchor deterministic fields to the evidence-gated decision engine.
         return VernacularFactCard(
             verdict_category=verdict_category,
@@ -593,16 +651,27 @@ def generate_fact_card(
             debunk_source_url=debunk_url,
             whatsapp_shareable_text=card.whatsapp_shareable_text.strip(),
         )
-    except (ValidationError, ValueError, RuntimeError, TimeoutError, OSError) as exc:
+    except ValidationError as exc:
         logger.warning(
-            "Gemini fact card generation failed (%s); using offline fallback.",
+            "Gemini returned invalid schema (%s: %s); using offline fallback.",
             type(exc).__name__,
+            _redact_secret(str(exc), api_key),
+        )
+        return fallback_card
+    except (ValueError, RuntimeError, TimeoutError, OSError) as exc:
+        _record_llm_failure()
+        logger.warning(
+            "Gemini fact card generation failed (%s: %s); using offline fallback.",
+            type(exc).__name__,
+            _redact_secret(str(exc), api_key),
         )
         return fallback_card
     except Exception as exc:  # noqa: BLE001 - guard unknown SDK network/API exceptions cleanly
+        _record_llm_failure()
         logger.warning(
-            "Unexpected Gemini SDK error (%s); using offline fallback.",
+            "Unexpected Gemini SDK error (%s: %s); using offline fallback.",
             type(exc).__name__,
+            _redact_secret(str(exc), api_key),
         )
         return fallback_card
     finally:

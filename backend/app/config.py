@@ -13,7 +13,7 @@ class Settings(BaseSettings):
 
     APP_NAME: str = "WhatsApp Panic Shield"
     GEMINI_API_KEY: str | None = None
-    GEMINI_MODEL: str = "gemini-2.0-flash"
+    GEMINI_MODEL: str = "gemini-2.5-flash"
     DEEPSEEK_API_KEY: str | None = None
     DEEPSEEK_MODEL: str = "deepseek-chat"
     MAX_CONCURRENT_INFERENCES: int = 3
@@ -23,7 +23,9 @@ class Settings(BaseSettings):
     SIGLIP_OOC_THRESHOLD: float = 0.45
     BENCHMARK_MANIFEST_PATH: str = "tests/benchmark_data/manifest.json"
     AASIST_MODEL_PATH: str = "backend/app/models/aasist_l_int8.onnx"
-    LLM_TIMEOUT_SECONDS: float = 1.8
+    LLM_TIMEOUT_SECONDS: float = 5.0
+    LLM_CIRCUIT_BREAKER_THRESHOLD: int = 3
+    LLM_CIRCUIT_BREAKER_COOLDOWN_SECONDS: float = 60.0
 
 
 settings = Settings()
