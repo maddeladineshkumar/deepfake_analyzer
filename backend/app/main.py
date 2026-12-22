@@ -30,31 +30,41 @@ _INTERNAL_LEAK_PATTERN = re.compile(
 )
 
 
+_FFMPEG_ERRNO_PATTERN = re.compile(r"\[Errno\s+-?\d+\]\s*")
+
+
 def _sanitize_error_text(text: str) -> str:
-    """Redact internal memory paths, object addresses, or tracebacks from HTTP errors."""
+    """Redact internal memory paths, object addresses, raw errno codes, or tracebacks from HTTP errors."""
     if not text:
         return ""
-    return _INTERNAL_LEAK_PATTERN.sub("[redacted]", text).strip()
+    cleaned = _INTERNAL_LEAK_PATTERN.sub("[redacted]", text)
+    return _FFMPEG_ERRNO_PATTERN.sub("", cleaned).strip()
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Warm up inference engines once at startup and close native resources on shutdown."""
     services = await asyncio.to_thread(get_or_init_services, app)
+    warmup_fn = getattr(services.asr_service, "warmup", None)
+    if callable(warmup_fn):
+        await asyncio.to_thread(warmup_fn)
     try:
         yield
     finally:
         if getattr(app.state, "services", None) is services:
             delattr(app.state, "services")
-        close_fn = getattr(services.cross_modal_service, "close", None)
-        if callable(close_fn):
-            try:
-                await asyncio.to_thread(close_fn)
-            except Exception as exc:  # noqa: BLE001 - shutdown cleanup must not raise
-                logger.warning(
-                    "CrossModalService.close() failed during shutdown (%s).",
-                    type(exc).__name__,
-                )
+        for svc_name in ("asr_service", "cross_modal_service"):
+            svc_obj = getattr(services, svc_name, None)
+            close_fn = getattr(svc_obj, "close", None)
+            if callable(close_fn):
+                try:
+                    await asyncio.to_thread(close_fn)
+                except Exception as exc:  # noqa: BLE001 - shutdown cleanup must not raise
+                    logger.warning(
+                        "%s.close() failed during shutdown (%s).",
+                        svc_name,
+                        type(exc).__name__,
+                    )
 
 
 app = FastAPI(title=settings.APP_NAME, lifespan=lifespan)

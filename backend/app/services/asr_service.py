@@ -7,12 +7,17 @@ an unbiased Romanized prompt (preventing Devanagari biasing against South Indian
 languages) and Silero VAD silence filtering, with deterministic offline fallback.
 """
 
+import atexit
 import logging
 import math
+import multiprocessing
 import os
+import re
 import threading
 import unicodedata
+import weakref
 from collections.abc import Callable
+from multiprocessing.connection import Connection
 from typing import Any
 
 import numpy as np
@@ -55,7 +60,8 @@ DEFAULT_NUM_WORKERS: int = 1
 DEFAULT_BEAM_SIZE: int = 5
 DEFAULT_MAX_NEW_TOKENS: int = 128
 DEFAULT_DECODE_TIMEOUT_SECONDS: float = 8.0
-PROMPT_OVERLAP_THRESHOLD: float = 0.75
+PROMPT_OVERLAP_THRESHOLD: float = 0.85
+STATUS_FILTERED_PROMPT_LEAKAGE: str = "FILTERED_PROMPT_LEAKAGE"
 TARGET_SAMPLE_RATE: int = 16000
 SILENCE_RMS_THRESHOLD: float = 0.005
 MIN_SILENCE_DURATION_MS: int = 500
@@ -120,9 +126,11 @@ _WHISPER_LANGUAGE_CODES: frozenset[str] = (
     frozenset(_LANGUAGE_CODES) if _LANGUAGE_CODES else _FALLBACK_WHISPER_LANGUAGES
 )
 _FLOAT32_MAX: float = float(np.finfo(np.float32).max)
+_ORIG_WHISPER_MODEL_CLS = WhisperModel
 _ORIG_WHISPER_TRANSCRIBE = (
     getattr(WhisperModel, "transcribe", None) if WhisperModel is not None else None
 )
+_PROMPT_CLAUSE_SPLIT_RE = re.compile(r"[.!?;]+")
 
 
 def _normalize_language_hint(
@@ -184,26 +192,54 @@ def _normalize_prompt_tokens(text: str) -> tuple[str, list[str]]:
 
 
 def _is_prompt_leakage(text: str, initial_prompt: str) -> bool:
-    """Return True if transcript text echoes or heavily overlaps the initial prompt."""
+    """
+    Return True only when transcript text is mostly prompt-only echo with
+    negligible leftover non-prompt content (<= 1 non-prompt token alongside a
+    full contiguous prompt clause and high prompt overlap).
+    """
     if not text or not initial_prompt:
         return False
     t_norm, t_tokens = _normalize_prompt_tokens(text)
     p_norm, p_tokens = _normalize_prompt_tokens(initial_prompt)
     if not t_tokens or not p_tokens:
         return False
+
+    t_set = set(t_tokens)
+    p_set = set(p_tokens)
+    non_prompt_count = sum(1 for tok in t_tokens if tok not in p_set)
     min_sub_tokens = min(len(p_tokens), 4)
-    if len(t_norm) >= 12 and len(t_tokens) >= min_sub_tokens and t_norm in p_norm:
-        return True
-    if len(t_tokens) >= 3:
-        t_set = set(t_tokens)
-        p_set = set(p_tokens)
+
+    p_clauses: list[str] = []
+    for raw_clause in _PROMPT_CLAUSE_SPLIT_RE.split(initial_prompt):
+        c_norm, c_tokens = _normalize_prompt_tokens(raw_clause)
+        if len(c_tokens) >= min_sub_tokens:
+            p_clauses.append(c_norm)
+
+    padded_t = f" {t_norm} "
+    padded_p = f" {p_norm} "
+    clause_match = any(f" {clause} " in padded_t for clause in p_clauses)
+
+    # Rule A: Pure prompt-only text (zero non-prompt tokens)
+    if non_prompt_count == 0:
+        return bool(
+            clause_match
+            or (
+                len(t_norm) >= 12
+                and len(t_tokens) >= min_sub_tokens
+                and padded_t in padded_p
+            )
+        )
+
+    # Rule B: Near-exact prompt echo with at most 1 stray non-prompt token
+    if non_prompt_count <= 1 and len(t_tokens) >= min_sub_tokens and clause_match:
         overlap = len(t_set & p_set)
-        min_prompt_coverage = min(len(p_set), max(3, math.ceil(0.5 * len(p_set))))
+        min_prompt_coverage = min(len(p_set), max(4, math.ceil(0.6 * len(p_set))))
         if (
             overlap >= min_prompt_coverage
             and (overlap / len(t_set)) >= PROMPT_OVERLAP_THRESHOLD
         ):
             return True
+
     return False
 
 
@@ -288,6 +324,93 @@ def _normalize_waveform(waveform: np.ndarray, sample_rate: int) -> np.ndarray:
     return np.ascontiguousarray(mono, dtype=np.float32)
 
 
+def _asr_subprocess_main(conn: Connection, config: dict[str, Any]) -> None:
+    """
+    Isolated Faster-Whisper worker process.
+    Runs inside a spawned subprocess so wall-clock timeouts can terminate/kill
+    stuck CTranslate2 C++ decodes cleanly without wedging locks or aborting at exit.
+    """
+    cpu_threads = int(config.get("cpu_threads", DEFAULT_CPU_THREADS))
+    os.environ.setdefault("CT2_USE_EXPERIMENTAL_PACKED_GEMM", "1")
+    os.environ.setdefault("OMP_NUM_THREADS", str(cpu_threads))
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+    os.environ.setdefault("MKL_NUM_THREADS", "1")
+    try:
+        worker_svc = ASRService(
+            model_size_or_path=config["model_size_or_path"],
+            device=config["device"],
+            compute_type=config["compute_type"],
+            cpu_threads=cpu_threads,
+            num_workers=int(config.get("num_workers", DEFAULT_NUM_WORKERS)),
+            beam_size=int(config.get("beam_size", DEFAULT_BEAM_SIZE)),
+            download_root=config.get("download_root"),
+            local_files_only=bool(config.get("local_files_only", False)),
+            initial_prompt=config.get("initial_prompt", NEUTRAL_INITIAL_PROMPT),
+            max_new_tokens=config.get("max_new_tokens", DEFAULT_MAX_NEW_TOKENS),
+            decode_timeout_seconds=None,
+            use_subprocess=False,
+        )
+        conn.send(("ready", not worker_svc.using_fallback))
+    except BaseException as exc:  # noqa: BLE001
+        try:
+            conn.send(("init_error", f"{type(exc).__name__}: {exc}"))
+        except OSError:
+            pass
+        conn.close()
+        return
+
+    try:
+        while True:
+            try:
+                msg = conn.recv()
+            except (EOFError, OSError):
+                break
+            if not isinstance(msg, tuple) or not msg:
+                continue
+            cmd = msg[0]
+            if cmd == "close":
+                break
+            if cmd == "transcribe":
+                _, samples_16k, duration_seconds, lang_hint = msg
+                try:
+                    if worker_svc.model is None:
+                        res = ASRResult(
+                            detected_language=lang_hint or FALLBACK_DEFAULT_LANGUAGE,
+                            language_probability=FALLBACK_LANGUAGE_PROBABILITY,
+                            transcript=FALLBACK_TRANSCRIPT,
+                            english_translation=(
+                                FALLBACK_TRANSCRIPT
+                                if (lang_hint or FALLBACK_DEFAULT_LANGUAGE) == "en"
+                                else ""
+                            ),
+                            duration_seconds=duration_seconds,
+                            has_speech=True,
+                            status="OK",
+                        )
+                    elif worker_svc._can_use_single_encode():
+                        res = worker_svc._transcribe_single_encode(
+                            samples_16k=samples_16k,
+                            duration_seconds=duration_seconds,
+                            lang_hint=lang_hint,
+                        )
+                    else:
+                        res = worker_svc._transcribe_generic(
+                            samples_16k=samples_16k,
+                            duration_seconds=duration_seconds,
+                            lang_hint=lang_hint,
+                        )
+                    conn.send(("ok", res.model_dump()))
+                except MemoryError:
+                    conn.send(("error", "MemoryError"))
+                except Exception as exc:  # noqa: BLE001
+                    conn.send(("error", f"{type(exc).__name__}: {exc}"))
+    finally:
+        try:
+            conn.close()
+        except OSError:
+            pass
+
+
 class ASRService:
     """
     Faster-Whisper CTranslate2 INT8 ASR service with Silero VAD filtering,
@@ -307,6 +430,7 @@ class ASRService:
         initial_prompt: str = NEUTRAL_INITIAL_PROMPT,
         max_new_tokens: int | None = DEFAULT_MAX_NEW_TOKENS,
         decode_timeout_seconds: float | None = DEFAULT_DECODE_TIMEOUT_SECONDS,
+        use_subprocess: bool = True,
     ) -> None:
         if (
             isinstance(cpu_threads, bool)
@@ -377,12 +501,126 @@ class ASRService:
             if decode_timeout_seconds is not None
             else None
         )
+        self._use_subprocess: bool = bool(
+            use_subprocess
+            and self.decode_timeout_seconds is not None
+            and self.model_size_or_path is not None
+            and WhisperModel is not None
+            and _ORIG_WHISPER_MODEL_CLS is not None
+            and WhisperModel is _ORIG_WHISPER_MODEL_CLS
+        )
 
         self._lock = threading.Lock()
+        self._lock_guard = threading.Lock()
+        self._worker_lock = threading.Lock()
+        self._worker_proc: multiprocessing.process.BaseProcess | None = None
+        self._worker_conn: Connection | None = None
         self.model: Any | None = None
         self._using_fallback: bool = True
 
         self._initialize_model()
+        if self._use_subprocess:
+            weak_self = weakref.ref(self)
+
+            def _cleanup_worker() -> None:
+                inst = weak_self()
+                if inst is not None:
+                    inst.close()
+
+            atexit.register(_cleanup_worker)
+
+    def _worker_config(self) -> dict[str, Any]:
+        return {
+            "model_size_or_path": self.model_size_or_path,
+            "device": self.device,
+            "compute_type": self.compute_type,
+            "cpu_threads": self.cpu_threads,
+            "num_workers": self.num_workers,
+            "beam_size": self.beam_size,
+            "download_root": self.download_root,
+            "local_files_only": self.local_files_only,
+            "initial_prompt": self.initial_prompt,
+            "max_new_tokens": self.max_new_tokens,
+        }
+
+    def _stop_worker_unlocked(self, graceful: bool = True) -> None:
+        conn = self._worker_conn
+        proc = self._worker_proc
+        self._worker_conn = None
+        self._worker_proc = None
+
+        if conn is not None:
+            if graceful and proc is not None and proc.is_alive():
+                try:
+                    conn.send(("close",))
+                except OSError:
+                    pass
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+        if proc is not None:
+            if proc.is_alive():
+                proc.join(timeout=0.5 if graceful else 0.0)
+            if proc.is_alive():
+                proc.terminate()
+                proc.join(timeout=1.0)
+            if proc.is_alive():
+                proc.kill()
+                proc.join(timeout=2.0)
+
+    def warmup(self) -> None:
+        """Pre-spawn the ASR subprocess worker so the first audio request avoids cold-start latency."""
+        if not self._use_subprocess:
+            return
+        with self._worker_lock:
+            try:
+                self._ensure_worker_unlocked()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("ASR worker warmup failed (%s); will retry lazily.", exc)
+
+    def close(self) -> None:
+        """Stop any active ASR subprocess worker cleanly."""
+        with self._worker_lock:
+            self._stop_worker_unlocked(graceful=True)
+
+    def _ensure_worker_unlocked(self) -> Connection:
+        if (
+            self._worker_proc is not None
+            and self._worker_proc.is_alive()
+            and self._worker_conn is not None
+        ):
+            return self._worker_conn
+
+        self._stop_worker_unlocked(graceful=False)
+        ctx = multiprocessing.get_context("spawn")
+        parent_conn, child_conn = ctx.Pipe(duplex=True)
+        proc = ctx.Process(
+            target=_asr_subprocess_main,
+            args=(child_conn, self._worker_config()),
+            name="asr-whisper-worker",
+            daemon=True,
+        )
+        proc.start()
+        child_conn.close()
+
+        self._worker_proc = proc
+        self._worker_conn = parent_conn
+
+        init_timeout = max(30.0, float(self.decode_timeout_seconds or 8.0))
+        if not parent_conn.poll(timeout=init_timeout):
+            self._stop_worker_unlocked(graceful=False)
+            raise TimeoutError(
+                f"ASR worker failed to initialize within {init_timeout:.1f}s"
+            )
+        msg = parent_conn.recv()
+        if not isinstance(msg, tuple) or not msg or msg[0] != "ready":
+            detail = msg[1] if isinstance(msg, tuple) and len(msg) > 1 else msg
+            self._stop_worker_unlocked(graceful=False)
+            raise RuntimeError(f"ASR worker initialization failed: {detail}")
+        self._using_fallback = not bool(msg[1])
+        return parent_conn
 
     @property
     def using_fallback(self) -> bool:
@@ -399,6 +637,11 @@ class ASRService:
             logger.warning(
                 "faster-whisper is unavailable; activating offline ASR fallback."
             )
+            return
+        if self._use_subprocess:
+            # Model weights load lazily inside the killable spawn subprocess worker
+            # so stuck CTranslate2 decodes can be terminated cleanly without leaks.
+            self._using_fallback = False
             return
 
         kwargs: dict[str, Any] = {
@@ -642,6 +885,120 @@ class ASRService:
             initial_prompt=self.initial_prompt,
         )
 
+    def _transcribe_generic(
+        self,
+        samples_16k: np.ndarray,
+        duration_seconds: float,
+        lang_hint: str | None,
+    ) -> ASRResult:
+        """Transcribe via WhisperModel.transcribe() fallback path."""
+        assert self.model is not None
+        segments_iter, info = self.model.transcribe(
+            samples_16k,
+            language=lang_hint,
+            task="transcribe",
+            condition_on_previous_text=False,
+            max_new_tokens=self.max_new_tokens,
+            initial_prompt=self.initial_prompt,
+            vad_filter=True,
+            vad_parameters={
+                "min_silence_duration_ms": MIN_SILENCE_DURATION_MS
+            },
+        )
+        segments = list(segments_iter)
+
+        raw_lang = getattr(info, "language", None)
+        detected_language = (
+            str(raw_lang).strip()
+            if raw_lang is not None and str(raw_lang).strip()
+            else "unknown"
+        )
+        raw_prob = getattr(info, "language_probability", 0.0)
+        try:
+            prob_f = float(raw_prob) if raw_prob is not None else 0.0
+        except (TypeError, ValueError):
+            prob_f = 0.0
+        if not math.isfinite(prob_f):
+            prob_f = 0.0
+        language_probability = max(0.0, min(1.0, prob_f))
+
+        return self._build_asr_result(
+            segments=segments,
+            detected_language=detected_language,
+            language_probability=language_probability,
+            duration_seconds=duration_seconds,
+            initial_prompt=self.initial_prompt,
+        )
+
+    def _transcribe_subprocess(
+        self,
+        samples_16k: np.ndarray,
+        duration_seconds: float,
+        lang_hint: str | None,
+    ) -> ASRResult:
+        """Run Faster-Whisper decode inside a killable worker subprocess."""
+        timeout = self.decode_timeout_seconds
+        with self._worker_lock:
+            try:
+                conn = self._ensure_worker_unlocked()
+                conn.send(("transcribe", samples_16k, duration_seconds, lang_hint))
+                if timeout is not None and not conn.poll(timeout=timeout):
+                    logger.warning(
+                        "Faster-Whisper decode exceeded %.2fs wall-clock timeout; killing worker subprocess and returning FAILED.",
+                        timeout,
+                    )
+                    self._stop_worker_unlocked(graceful=False)
+                    return ASRResult(
+                        detected_language="unknown",
+                        language_probability=0.0,
+                        transcript="",
+                        english_translation="",
+                        duration_seconds=duration_seconds,
+                        has_speech=False,
+                        status="FAILED",
+                    )
+                msg = conn.recv()
+            except (EOFError, BrokenPipeError, OSError, TimeoutError) as exc:
+                logger.error("ASR worker subprocess error: %s", exc)
+                self._stop_worker_unlocked(graceful=False)
+                return ASRResult(
+                    detected_language="unknown",
+                    language_probability=0.0,
+                    transcript="",
+                    english_translation="",
+                    duration_seconds=duration_seconds,
+                    has_speech=False,
+                    status="FAILED",
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Faster-Whisper subprocess transcription failed: %s", exc)
+                self._stop_worker_unlocked(graceful=False)
+                return ASRResult(
+                    detected_language="unknown",
+                    language_probability=0.0,
+                    transcript="",
+                    english_translation="",
+                    duration_seconds=duration_seconds,
+                    has_speech=False,
+                    status="FAILED",
+                )
+
+        if isinstance(msg, tuple) and len(msg) == 2 and msg[0] == "ok":
+            return ASRResult.model_validate(msg[1])
+        err = msg[1] if isinstance(msg, tuple) and len(msg) > 1 else msg
+        if err == "MemoryError":
+            raise MemoryError("ASR worker reported MemoryError")
+        logger.error("Faster-Whisper worker returned error: %s", err)
+        return ASRResult(
+            detected_language="unknown",
+            language_probability=0.0,
+            transcript="",
+            english_translation="",
+            duration_seconds=duration_seconds,
+            has_speech=False,
+            status="FAILED",
+        )
+
     @staticmethod
     def _build_asr_result(
         segments: list[Any],
@@ -651,6 +1008,7 @@ class ASRService:
         initial_prompt: str = "",
     ) -> ASRResult:
         kept_parts: list[str] = []
+        filtered_leakage = False
         for seg in segments:
             raw_text = getattr(seg, "text", None)
             if raw_text is None:
@@ -660,11 +1018,13 @@ class ASRService:
                 continue
             if initial_prompt and _is_prompt_leakage(seg_text, initial_prompt):
                 logger.warning("Filtered Whisper prompt-leakage segment: %r", seg_text)
+                filtered_leakage = True
                 continue
             kept_parts.append(seg_text)
         transcript = " ".join(kept_parts).strip()
         if transcript and initial_prompt and _is_prompt_leakage(transcript, initial_prompt):
             logger.warning("Filtered Whisper prompt-leakage transcript: %r", transcript)
+            filtered_leakage = True
             transcript = ""
 
         clean_lang = (
@@ -674,13 +1034,13 @@ class ASRService:
         )
         if not transcript:
             return ASRResult(
-                detected_language=clean_lang,
+                detected_language="unknown",
                 language_probability=0.0,
                 transcript="",
                 english_translation="",
                 duration_seconds=duration_seconds,
                 has_speech=False,
-                status="OK",
+                status=STATUS_FILTERED_PROMPT_LEAKAGE if filtered_leakage else "OK",
             )
 
         english_translation = transcript if clean_lang == "en" else ""
@@ -760,6 +1120,13 @@ class ASRService:
             supported_languages=getattr(self.model, "supported_languages", None),
         )
 
+        if self._use_subprocess:
+            return self._transcribe_subprocess(
+                samples_16k=samples_16k,
+                duration_seconds=duration_seconds,
+                lang_hint=lang_hint,
+            )
+
         if self.model is None:
             det_lang = lang_hint or FALLBACK_DEFAULT_LANGUAGE
             eng_trans = FALLBACK_TRANSCRIPT if det_lang == "en" else ""
@@ -773,12 +1140,15 @@ class ASRService:
                 status="OK",
             )
 
+        with self._lock_guard:
+            active_lock = self._lock
+
         def _locked_decode() -> ASRResult:
             timeout = self.decode_timeout_seconds
             acquired = (
-                self._lock.acquire(timeout=timeout)
+                active_lock.acquire(timeout=timeout)
                 if timeout is not None
-                else self._lock.acquire()
+                else active_lock.acquire()
             )
             if not acquired:
                 raise TimeoutError(
@@ -791,49 +1161,18 @@ class ASRService:
                         duration_seconds=duration_seconds,
                         lang_hint=lang_hint,
                     )
-
-                assert self.model is not None
-                segments_iter, info = self.model.transcribe(
-                    samples_16k,
-                    language=lang_hint,
-                    task="transcribe",
-                    condition_on_previous_text=False,
-                    max_new_tokens=self.max_new_tokens,
-                    initial_prompt=self.initial_prompt,
-                    vad_filter=True,
-                    vad_parameters={
-                        "min_silence_duration_ms": MIN_SILENCE_DURATION_MS
-                    },
-                )
-                segments = list(segments_iter)
-
-                raw_lang = getattr(info, "language", None)
-                detected_language = (
-                    str(raw_lang).strip()
-                    if raw_lang is not None and str(raw_lang).strip()
-                    else "unknown"
-                )
-                raw_prob = getattr(info, "language_probability", 0.0)
-                try:
-                    prob_f = float(raw_prob) if raw_prob is not None else 0.0
-                except (TypeError, ValueError):
-                    prob_f = 0.0
-                if not math.isfinite(prob_f):
-                    prob_f = 0.0
-                language_probability = max(0.0, min(1.0, prob_f))
-
-                return self._build_asr_result(
-                    segments=segments,
-                    detected_language=detected_language,
-                    language_probability=language_probability,
+                return self._transcribe_generic(
+                    samples_16k=samples_16k,
                     duration_seconds=duration_seconds,
-                    initial_prompt=self.initial_prompt,
+                    lang_hint=lang_hint,
                 )
             finally:
-                self._lock.release()
+                active_lock.release()
 
         try:
-            return self._run_with_timeout(_locked_decode, duration_seconds)
+            return self._run_with_timeout(
+                _locked_decode, duration_seconds, active_lock=active_lock
+            )
         except MemoryError:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -852,6 +1191,7 @@ class ASRService:
         self,
         fn: Callable[[], ASRResult],
         duration_seconds: float,
+        active_lock: Any | None = None,
     ) -> ASRResult:
         """Execute decode in a daemon worker thread with a hard wall-clock timeout."""
         timeout = self.decode_timeout_seconds
@@ -874,6 +1214,12 @@ class ASRService:
         )
         worker.start()
         if not done.wait(timeout=timeout):
+            if active_lock is not None:
+                with self._lock_guard:
+                    if self._lock is active_lock:
+                        # Detach the wedged lock so subsequent calls are not blocked
+                        # by the timed-out worker thread while it finishes/releases old lock.
+                        self._lock = threading.Lock()
             logger.warning(
                 "Faster-Whisper decode exceeded %.2fs wall-clock timeout; returning FAILED.",
                 timeout,
