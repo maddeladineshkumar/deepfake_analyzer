@@ -587,7 +587,7 @@ def test_keyword_boundary_container_errors_and_indic_fallback() -> None:
     assert res_hi_park.calibrated_similarity is not None
     assert res_hi_park.calibrated_similarity >= 0.80
     assert res_hi_panic.status == "OK" and res_hi_panic.is_out_of_context is True
-    assert res_hi_panic.matched_keywords == ["144"]
+    assert set(res_hi_panic.matched_keywords) == {"144", "बम", "दंगा", "खतरा"}
 
     # 5. Textured warm fire scene aligns positively with fire drill caption
     rng = np.random.default_rng(7)
@@ -668,11 +668,19 @@ def test_unicode_obfuscation_six_indic_languages_and_edge_scenes() -> None:
         "bn": "144 জরুরি কারফিউ বোমা দাঙ্গা",
         "kn": "144 ತುರ್ತು ಕರ್ಫ್ಯೂ ಬಾಂಬ್ ಗಲಭೆ",
     }
+    expected_indic_kws = {
+        "hi": {"144", "बम", "दंगा", "खतरा"},
+        "mr": {"144", "दंगा"},  # Devanagari shared with Hindi; bn/kn remain digit-only
+        "ta": {"144", "அவசர", "ஊரடங்கு", "குண்டு", "கலவரம்"},
+        "te": {"144", "అత్యవసర", "కర్ఫ్యూ", "బాంబు", "అల్లర్లు"},
+        "bn": {"144"},
+        "kn": {"144"},
+    }
     for lang, caption in panic_indic.items():
         res_bad = cm.evaluate_alignment([park_img], caption)
         assert res_bad.status == "OK", lang
         assert res_bad.is_out_of_context is True, lang
-        assert res_bad.matched_keywords == ["144"], lang
+        assert set(res_bad.matched_keywords) == expected_indic_kws[lang], lang
         assert res_bad.calibrated_similarity is not None
         assert res_bad.calibrated_similarity < 0.25, (lang, res_bad)
 
