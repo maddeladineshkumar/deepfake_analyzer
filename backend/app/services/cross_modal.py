@@ -47,9 +47,9 @@ SIGLIP_MAX_LENGTH: int = 64
 CHUNK_WORD_THRESHOLD: int = 50
 CHUNK_SIZE_WORDS: int = 40
 CHUNK_OVERLAP_WORDS: int = 10
-SIGLIP_SCALE: float = 10.0
-SIGLIP_BIAS: float = -2.5
-OOC_SIMILARITY_THRESHOLD: float = 0.25
+SIGLIP_SCALE: float = 40.0
+SIGLIP_BIAS: float = -1.6
+OOC_SIMILARITY_THRESHOLD: float = 0.45
 EMBEDDING_DIM: int = 768
 MAX_IMAGE_PIXELS: int = 50_000_000
 MAX_IMAGE_DIMENSION: int = 12_000
@@ -382,7 +382,7 @@ def _sigmoid(x: float) -> float:
 
 
 def _calibrate_similarity(raw_cosine: float) -> float:
-    """Apply linear temperature logit scaling: sigmoid(d * 10.0 - 2.5)."""
+    """Apply linear temperature logit scaling: sigmoid(d * SIGLIP_SCALE + SIGLIP_BIAS)."""
     logit = float(raw_cosine) * SIGLIP_SCALE + SIGLIP_BIAS
     return max(0.0, min(1.0, _sigmoid(logit)))
 

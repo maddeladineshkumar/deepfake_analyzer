@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     MAX_UPLOAD_BYTES: int = 50 * 1024 * 1024
     HAMMING_THRESHOLD: int = 30
     AASIST_SPOOF_THRESHOLD: float = 0.75
-    SIGLIP_OOC_THRESHOLD: float = 0.25
+    SIGLIP_OOC_THRESHOLD: float = 0.45
     BENCHMARK_MANIFEST_PATH: str = "tests/benchmark_data/manifest.json"
     AASIST_MODEL_PATH: str = "backend/app/models/aasist_l_int8.onnx"
     LLM_TIMEOUT_SECONDS: float = 1.8
