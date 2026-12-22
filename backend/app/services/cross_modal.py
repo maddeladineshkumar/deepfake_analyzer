@@ -354,7 +354,7 @@ def _load_siglip_low_ram(
 
     state_dict: dict[str, Any] = {}
     with safe_open(str(sf_path), framework="pt", device="cpu") as sf:
-        for key in sf.keys():
+        for key in sf.keys():  # noqa: SIM118 - safe_open is not iterable
             if key == _TOKEN_EMB_KEY:
                 continue
             if lazy_text_tower and key.startswith("text_model."):
@@ -826,7 +826,7 @@ class CrossModalService:
         loaded_keys: list[str] = []
         state_dict: dict[str, Any] = {}
         with safe_open(str(self._safetensors_path), framework="pt", device="cpu") as sf:
-            for key in sf.keys():
+            for key in sf.keys():  # noqa: SIM118 - safe_open is not iterable
                 if key == _TOKEN_EMB_KEY or not key.startswith("text_model."):
                     continue
                 tensor = sf.get_tensor(key)

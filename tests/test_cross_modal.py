@@ -11,6 +11,7 @@ import math
 import time
 import warnings
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from unittest import mock
 
 import numpy as np
@@ -49,7 +50,8 @@ from backend.app.services.preprocessor import preprocess_media
 
 @pytest.fixture(scope="module")
 def cross_modal() -> CrossModalService:
-    return CrossModalService()
+    """Deterministic fallback fixture for synthetic mock benchmark tests."""
+    return CrossModalService(model_name=None)
 
 
 # =============================================================================
@@ -134,8 +136,9 @@ def test_static_siglip_contract_and_schema_validation() -> None:
     assert "max_length=64" in source
     assert "truncation=True" in source
     assert 'padding="max_length"' in source
-    assert "SIGLIP_SCALE: float = 10.0" in source
-    assert "SIGLIP_BIAS: float = -2.5" in source
+    assert "SIGLIP_SCALE: float = 40.0" in source
+    assert "SIGLIP_BIAS: float = -1.6" in source
+    assert "OOC_SIMILARITY_THRESHOLD: float = 0.45" in source
     assert "exp(10.0)" not in source
 
     assert len(PANIC_KEYWORDS) == 16
@@ -169,12 +172,12 @@ def test_static_siglip_contract_and_schema_validation() -> None:
 
 
 def test_calibration_math_pooling_and_chunking_invariants() -> None:
-    # 1. Exact temperature scaling math: sigmoid(d * 10.0 - 2.5)
-    expected_15 = 1.0 / (1.0 + math.exp(1.0))
-    expected_35 = 1.0 / (1.0 + math.exp(-1.0))
-    assert _calibrate_similarity(0.15) == pytest.approx(expected_15, abs=1e-9)
-    assert _calibrate_similarity(0.25) == pytest.approx(0.5, abs=1e-9)
-    assert _calibrate_similarity(0.35) == pytest.approx(expected_35, abs=1e-9)
+    # 1. Exact temperature scaling math: sigmoid(d * 40.0 - 1.6)
+    expected_01 = 1.0 / (1.0 + math.exp(1.2))
+    expected_06 = 1.0 / (1.0 + math.exp(-0.8))
+    assert _calibrate_similarity(0.01) == pytest.approx(expected_01, abs=1e-9)
+    assert _calibrate_similarity(0.04) == pytest.approx(0.5, abs=1e-9)
+    assert _calibrate_similarity(0.06) == pytest.approx(expected_06, abs=1e-9)
     assert 0.0 <= _calibrate_similarity(-1.0) < 1e-4
     assert 0.999 < _calibrate_similarity(1.0) <= 1.0
 
@@ -224,7 +227,10 @@ def test_panic_keywords_and_ooc_decision_boundaries() -> None:
     img = Image.new("RGB", (64, 64), (30, 130, 40))
 
     # Exact calibrated_similarity == ooc_threshold -> NOT < threshold -> False
-    d_exact = (2.5 + math.log(0.25 / 0.75)) / 10.0
+    thr = cm_mod.OOC_SIMILARITY_THRESHOLD
+    d_exact = (
+        -cm_mod.SIGLIP_BIAS + math.log(thr / (1.0 - thr))
+    ) / cm_mod.SIGLIP_SCALE
     exact_cal = _calibrate_similarity(d_exact)
     d_above = math.nextafter(d_exact, 1.0)
     d_below = d_exact - 0.01
@@ -239,11 +245,11 @@ def test_panic_keywords_and_ooc_decision_boundaries() -> None:
         ),
     ):
         res_eq = cm_eq.evaluate_alignment([img], text="Emergency curfew warning")
-    assert res_eq.calibrated_similarity == exact_cal
+    assert res_eq.calibrated_similarity == pytest.approx(exact_cal, abs=1e-12)
     assert res_eq.has_panic_keywords is True
     assert res_eq.is_out_of_context is False
 
-    # Just above 0.25 with default threshold -> False; below 0.25 -> True
+    # Just above default threshold -> False; below threshold -> True
     cm = CrossModalService(model_name=None)
     with mock.patch.object(
         cm,
@@ -255,7 +261,7 @@ def test_panic_keywords_and_ooc_decision_boundaries() -> None:
     ):
         res_above = cm.evaluate_alignment([img], text="Emergency curfew warning")
     assert res_above.calibrated_similarity is not None
-    assert res_above.calibrated_similarity >= 0.25
+    assert res_above.calibrated_similarity >= thr
     assert res_above.is_out_of_context is False
 
     with mock.patch.object(
@@ -269,7 +275,7 @@ def test_panic_keywords_and_ooc_decision_boundaries() -> None:
         res_ooc = cm.evaluate_alignment([img], text="Emergency curfew warning")
         res_no_kw = cm.evaluate_alignment([img], text="Random mundane sentence")
     assert res_ooc.calibrated_similarity is not None
-    assert res_ooc.calibrated_similarity < 0.25
+    assert res_ooc.calibrated_similarity < thr
     assert res_ooc.is_out_of_context is True
     assert res_no_kw.has_panic_keywords is False
     assert res_no_kw.is_out_of_context is False
@@ -396,7 +402,9 @@ def test_real_siglip_pytorch_pipeline_quantization_and_chunk_max() -> None:
             return_value=tiny_siglip,
         ),
     ):
-        cm_real = CrossModalService(local_files_only=False)
+        cm_real = CrossModalService(
+            local_files_only=False, low_memory=False, quantize_int8=True
+        )
 
     assert cm_real.using_fallback is False
     keyframes = [Image.new("RGB", (64, 64), (10 * i, 120, 40)) for i in range(3)]
@@ -875,3 +883,100 @@ def test_unmocked_local_siglip_checkpoint_end_to_end_and_full_manifest(
         elif itype == "EDGE_SILENT_AUDIO":
             assert spoof_res is not None and spoof_res.status == "SILENT_AUDIO"
             assert asr_res.has_speech is False and asr_res.transcript == ""
+
+
+def test_siglip_load_failure_falls_back_gracefully() -> None:
+    """When SigLIP fails to load, CrossModalService falls back gracefully and serves valid results."""
+    with mock.patch(
+        "backend.app.services.cross_modal._load_siglip_processor",
+        side_effect=RuntimeError("simulated missing weights or protobuf mismatch"),
+    ):
+        svc = CrossModalService(
+            model_name=cm_mod.DEFAULT_MODEL_NAME,
+            local_files_only=True,
+            lazy_text_tower=True,
+        )
+
+    assert svc.using_fallback is True
+    assert svc.processor is None
+    assert svc.model is None
+
+    with Image.open("tests/benchmark_data/images/authentic_image_1.jpg") as raw:
+        img = raw.convert("RGB")
+    res = svc.evaluate_alignment(
+        [img], "Beautiful sunny afternoon at the local community park."
+    )
+    assert res.status == "OK"
+    assert res.calibrated_similarity is not None
+    assert 0.0 <= res.calibrated_similarity <= 1.0
+    assert res.raw_similarity is not None
+    assert -1.0 <= res.raw_similarity <= 1.0
+
+
+def test_real_siglip_cached_weights_end_to_end() -> None:
+    """Verify real cached Google SigLIP weights load offline (skipped if weights absent)."""
+    sf_path = cm_mod._resolve_local_safetensors(
+        cm_mod.DEFAULT_MODEL_NAME, local_files_only=True
+    )
+    if sf_path is None:
+        pytest.skip(
+            f"Real SigLIP weights not present locally for {cm_mod.DEFAULT_MODEL_NAME}"
+        )
+
+    svc = CrossModalService(
+        model_name=cm_mod.DEFAULT_MODEL_NAME,
+        local_files_only=True,
+        ooc_threshold=cm_mod.OOC_SIMILARITY_THRESHOLD,
+        lazy_text_tower=True,
+    )
+    assert svc.using_fallback is False
+    assert svc.model is not None
+    assert svc.processor is not None
+
+    real_photo = Path(".pytest_cache/real_photos/park_cubbon.jpg")
+    if real_photo.exists():
+        with Image.open(real_photo) as raw:
+            img = raw.convert("RGB")
+        res_match = svc.evaluate_alignment(
+            [img],
+            "A green public park with trees and a dirt walking path during daytime.",
+        )
+        res_mismatch = svc.evaluate_alignment(
+            [img],
+            "EMERGENCY: Bomb blast and violent riot at a crowded railway station! Police curfew declared!",
+        )
+        assert res_match.status == "OK" and res_mismatch.status == "OK"
+        assert res_match.calibrated_similarity is not None
+        assert res_mismatch.calibrated_similarity is not None
+        assert res_match.raw_similarity is not None
+        assert res_mismatch.raw_similarity is not None
+        assert res_match.calibrated_similarity > res_mismatch.calibrated_similarity
+        assert res_match.is_out_of_context is False
+        assert res_mismatch.is_out_of_context is True
+    else:
+        with Image.open("tests/benchmark_data/images/authentic_image_1.jpg") as raw:
+            img = raw.convert("RGB")
+        res_smoke = svc.evaluate_alignment([img], "A plain green graphic image.")
+        assert res_smoke.status == "OK"
+        assert res_smoke.calibrated_similarity is not None
+        assert 0.0 <= res_smoke.calibrated_similarity <= 1.0
+
+    # Long >50-word caption exercises overlapping 64-token chunking on the real model
+    long_text = (
+        "Public notice about a community park event with trees and walking trails. "
+    ) * 10
+    res_long = svc.evaluate_alignment([img], long_text)
+    assert res_long.status == "OK"
+    assert res_long.calibrated_similarity is not None
+    assert 0.0 <= res_long.calibrated_similarity <= 1.0
+
+    # Verify lazy text tower produces numerically consistent scores with resident mode
+    svc_resident = CrossModalService(
+        model_name=cm_mod.DEFAULT_MODEL_NAME,
+        local_files_only=True,
+        ooc_threshold=cm_mod.OOC_SIMILARITY_THRESHOLD,
+        lazy_text_tower=False,
+    )
+    assert svc_resident.using_fallback is False
+    res_res = svc_resident.evaluate_alignment([img], long_text)
+    assert res_res.raw_similarity == pytest.approx(res_long.raw_similarity, abs=1e-4)
