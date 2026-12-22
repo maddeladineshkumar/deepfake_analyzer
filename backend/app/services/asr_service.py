@@ -191,12 +191,18 @@ def _is_prompt_leakage(text: str, initial_prompt: str) -> bool:
     p_norm, p_tokens = _normalize_prompt_tokens(initial_prompt)
     if not t_tokens or not p_tokens:
         return False
-    if len(t_norm) >= 12 and t_norm in p_norm:
+    min_sub_tokens = min(len(p_tokens), 4)
+    if len(t_norm) >= 12 and len(t_tokens) >= min_sub_tokens and t_norm in p_norm:
         return True
     if len(t_tokens) >= 3:
         t_set = set(t_tokens)
         p_set = set(p_tokens)
-        if (len(t_set & p_set) / len(t_set)) >= PROMPT_OVERLAP_THRESHOLD:
+        overlap = len(t_set & p_set)
+        min_prompt_coverage = min(len(p_set), max(3, math.ceil(0.5 * len(p_set))))
+        if (
+            overlap >= min_prompt_coverage
+            and (overlap / len(t_set)) >= PROMPT_OVERLAP_THRESHOLD
+        ):
             return True
     return False
 
