@@ -119,6 +119,18 @@ def test_pvi_and_cross_modal_share_exact_word_boundaries() -> None:
     }
     assert compute_pvi(soft_hyphen, False) == 48.0
 
+    # ASCII-bounded ZWNJ/ZWJ obfuscation is stripped while Indic ZWNJ stays intact
+    assert find_panic_keywords("b\u200comb and c\u200durfew tonight") == [
+        "curfew",
+        "bomb",
+    ]
+    assert find_panic_keywords("మార్కెట్\u200cలో కూరగాయలు") == []
+
+    # Indic decimal digits fold for Section 144 without breaking word boundaries
+    assert find_panic_keywords("धारा १४४ लागू") == ["144"]
+    assert find_panic_keywords("१४४०p वीडियो क्वालिटी") == []
+    assert find_panic_keywords("ஊரடங்கில் மக்கள் வீட்டில் உள்ளனர்") == ["ஊரடங்கு"]
+
 
 @pytest.mark.parametrize(
     ("text", "expected_subset"),
@@ -291,6 +303,111 @@ def test_gemini_server_timeout_header_and_circuit_breaker(
         reset_llm_circuit_breaker()
 
 
+def test_gemini_half_open_single_probe_and_validation_release(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reset_llm_circuit_breaker()
+    monkeypatch.setenv("GEMINI_API_KEY", "test-half-open-key")
+    monkeypatch.setattr(explainability.settings, "LLM_CIRCUIT_BREAKER_THRESHOLD", 1)
+    monkeypatch.setattr(explainability.settings, "LLM_CIRCUIT_BREAKER_COOLDOWN_SECONDS", 0.05)
+
+    probe_entered = threading.Event()
+    release_probe = threading.Event()
+    calls = 0
+    calls_lock = threading.Lock()
+
+    def _fail_once(**_kwargs: object) -> MagicMock:
+        client = MagicMock()
+        client.models.generate_content.side_effect = RuntimeError("503 down")
+        return client
+
+    def _blocking_invalid_schema(**_kwargs: object) -> MagicMock:
+        nonlocal calls
+        with calls_lock:
+            calls += 1
+        probe_entered.set()
+        release_probe.wait(timeout=2.0)
+        client = MagicMock()
+        client.models.generate_content.return_value = SimpleNamespace(text="{not-json")
+        return client
+
+    try:
+        # Open the circuit immediately (threshold=1)
+        monkeypatch.setattr(explainability.genai, "Client", _fail_once)
+        generate_fact_card(
+            verdict_category="UNVERIFIED_RUMOR",
+            authenticity_score=50,
+            risk_level="MEDIUM",
+            pvi=40.0,
+            language="en",
+            timeout_seconds=1.0,
+        )
+        # Wait for cooldown to elapse so circuit is half-open
+        time.sleep(0.07)
+
+        monkeypatch.setattr(explainability.genai, "Client", _blocking_invalid_schema)
+        t1 = threading.Thread(
+            target=generate_fact_card,
+            kwargs={
+                "verdict_category": "UNVERIFIED_RUMOR",
+                "authenticity_score": 50,
+                "risk_level": "MEDIUM",
+                "pvi": 40.0,
+                "language": "en",
+                "timeout_seconds": 1.0,
+            },
+        )
+        t1.start()
+        assert probe_entered.wait(timeout=1.0)
+
+        # While probe is in flight, a second concurrent caller must fall back without calling API
+        generate_fact_card(
+            verdict_category="UNVERIFIED_RUMOR",
+            authenticity_score=50,
+            risk_level="MEDIUM",
+            pvi=40.0,
+            language="en",
+            timeout_seconds=1.0,
+        )
+        with calls_lock:
+            assert calls == 1
+
+        release_probe.set()
+        t1.join(timeout=2.0)
+
+        # ValidationError on the probe must release the half-open flag (not wedge it)
+        def _healthy(**_kwargs: object) -> MagicMock:
+            nonlocal calls
+            with calls_lock:
+                calls += 1
+            client = MagicMock()
+            client.models.generate_content.return_value = SimpleNamespace(
+                text=(
+                    '{"verdict_category":"UNVERIFIED_RUMOR","authenticity_score":50,'
+                    '"risk_level":"MEDIUM","headline_regional":"Back online",'
+                    '"explanation_bullets_regional":["A","B","C"],'
+                    '"debunk_source_url":null,"whatsapp_shareable_text":"Share"}'
+                )
+            )
+            return client
+
+        monkeypatch.setattr(explainability.genai, "Client", _healthy)
+        recovered = generate_fact_card(
+            verdict_category="UNVERIFIED_RUMOR",
+            authenticity_score=50,
+            risk_level="MEDIUM",
+            pvi=40.0,
+            language="en",
+            timeout_seconds=1.0,
+        )
+        assert recovered.headline_regional == "Back online"
+        with calls_lock:
+            assert calls == 2
+    finally:
+        release_probe.set()
+        reset_llm_circuit_breaker()
+
+
 # ---------------------------------------------------------------------------
 # D: Faster-Whisper hardening
 # ---------------------------------------------------------------------------
@@ -331,6 +448,29 @@ def test_whisper_prompt_leakage_filter() -> None:
             "Indian news today is sunny and calm.", NEUTRAL_INITIAL_PROMPT
         )
         is False
+    )
+    # Benign short news sentences sharing a few words with the prompt must survive
+    for benign in (
+        "Breaking news and local events",
+        "Local news and politics today.",
+        "politics and events",
+        "Indian news and events.",
+    ):
+        assert _is_prompt_leakage(benign, NEUTRAL_INITIAL_PROMPT) is False, benign
+    # Repeated or near-exact prompt echoes must still be filtered
+    assert (
+        _is_prompt_leakage(
+            "Indian news, politics, and local events. Indian news, politics, and local events.",
+            NEUTRAL_INITIAL_PROMPT,
+        )
+        is True
+    )
+    assert (
+        _is_prompt_leakage(
+            "Today Indian news, politics, and local events.",
+            NEUTRAL_INITIAL_PROMPT,
+        )
+        is True
     )
 
     # Full prompt echo yields has_speech=False
