@@ -44,6 +44,11 @@ def main() -> int:
         default=Path(".pytest_cache/real_photos/park_cubbon.jpg"),
     )
     parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument(
+        "--audio",
+        action="store_true",
+        help="Also send real benchmark audio requests after image requests.",
+    )
     args = parser.parse_args()
 
     rss_import, hwm_import = read_rss_mb()
@@ -93,7 +98,23 @@ def main() -> int:
             )
 
         rss_end, hwm_end = read_rss_mb()
-        print(f"After {args.repeats} requests:    VmRSS={rss_end:.1f} MB ({rss_end/1024:.3f} GiB), VmHWM={hwm_end:.1f} MB")
+        print(f"After {args.repeats} img reqs:   VmRSS={rss_end:.1f} MB ({rss_end/1024:.3f} GiB), VmHWM={hwm_end:.1f} MB")
+
+        if args.audio:
+            for afile in ("authentic_audio_1.wav", "voice_clone_1.wav"):
+                apath = Path("tests/benchmark_data/audio") / afile
+                if not apath.exists():
+                    continue
+                tr = time.perf_counter()
+                r = client.post(
+                    "/api/v1/analyze",
+                    files={"file": (afile, apath.read_bytes(), "audio/wav")},
+                    data={"is_forwarded": "true", "target_language": "auto"},
+                )
+                dt_ms = (time.perf_counter() - tr) * 1000.0
+                print(f"  audio[{afile}] HTTP {r.status_code} | {dt_ms:.1f} ms")
+            rss_audio, hwm_audio = read_rss_mb()
+            print(f"After audio reqs:    VmRSS={rss_audio:.1f} MB ({rss_audio/1024:.3f} GiB), VmHWM={hwm_audio:.1f} MB")
     return 0
 
 

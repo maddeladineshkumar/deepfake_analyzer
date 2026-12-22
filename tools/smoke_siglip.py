@@ -64,6 +64,11 @@ def main() -> int:
         help="Lazy-load and release the text tower weights per request to minimize idle RSS.",
     )
     parser.add_argument(
+        "--lazy-vision",
+        action="store_true",
+        help="Lazy-load and release the vision tower weights per request to minimize idle RSS.",
+    )
+    parser.add_argument(
         "--allow-download",
         action="store_true",
         help="Allow Hugging Face downloads instead of local_files_only=True.",
@@ -83,6 +88,7 @@ def main() -> int:
         ooc_threshold=settings.SIGLIP_OOC_THRESHOLD,
         quantize_int8=args.quantize_int8,
         lazy_text_tower=args.lazy_text,
+        lazy_vision_tower=args.lazy_vision,
     )
     load_s = time.perf_counter() - t0
     rss_after_load, hwm_after_load = read_rss_mb()
@@ -91,6 +97,7 @@ def main() -> int:
     print(f"local_only:     {service.local_files_only}")
     print(f"low_memory:     {service.low_memory}")
     print(f"lazy_text:      {service.lazy_text_tower}")
+    print(f"lazy_vision:    {service.lazy_vision_tower}")
     print(f"quantize_int8:  {service.quantize_int8}")
     print(f"using_fallback: {service.using_fallback}")
     print(f"calibration:    scale={SIGLIP_SCALE}, bias={SIGLIP_BIAS}, threshold={service.ooc_threshold}")

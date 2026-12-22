@@ -156,6 +156,7 @@ _CALM_PLEASANT_TERMS: frozenset[str] = frozenset(
 _PROTOBUF_LOAD_LOCK = threading.Lock()
 _TOKEN_EMB_KEY = "text_model.embeddings.token_embedding.weight"
 _LOW_RAM_EMB_THRESHOLD_BYTES = 16 * 1024 * 1024
+_MAX_SAFETENSORS_HEADER_BYTES = 64 * 1024 * 1024
 
 
 def _trim_glibc_heap() -> None:
@@ -175,6 +176,10 @@ def _read_safetensors_header(path: Path) -> tuple[int, dict[str, Any]]:
         if len(raw_len) != 8:
             raise ValueError(f"Truncated safetensors header in {path}")
         header_len = struct.unpack("<Q", raw_len)[0]
+        if header_len > _MAX_SAFETENSORS_HEADER_BYTES:
+            raise ValueError(
+                f"Safetensors header too large ({header_len} bytes) in {path}"
+            )
         header_bytes = fh.read(header_len)
         if len(header_bytes) != header_len:
             raise ValueError(f"Truncated safetensors metadata in {path}")
@@ -276,8 +281,13 @@ def _create_pread_embedding_class() -> type[Any]:
             self.close()
 
         def forward(self, input_ids: Any) -> Any:
+            if self._fd < 0:
+                raise OSError("Token embedding file descriptor is closed")
+            if input_ids.numel() == 0:
+                return torch.empty(
+                    (*input_ids.shape, self.embedding_dim), dtype=self._out_dtype
+                )
             flat_ids = input_ids.reshape(-1).to(dtype=torch.long).tolist()
-            unique_ids: dict[int, int] = {}
             rows_buf = bytearray(len(flat_ids) * self._row_bytes)
             cache_rows: dict[int, bytes] = {}
             for pos, raw_idx in enumerate(flat_ids):
@@ -298,7 +308,6 @@ def _create_pread_embedding_class() -> type[Any]:
                             f"Short pread for token id {idx}: {len(row)}/{self._row_bytes}"
                         )
                     cache_rows[idx] = row
-                    unique_ids[idx] = pos
                 start = pos * self._row_bytes
                 rows_buf[start : start + self._row_bytes] = row
             tensor = torch.frombuffer(rows_buf, dtype=self._src_dtype).reshape(
@@ -314,6 +323,7 @@ def _load_siglip_low_ram(
     local_files_only: bool,
     target_dtype: Any,
     lazy_text_tower: bool,
+    lazy_vision_tower: bool = False,
 ) -> tuple[Any, Path | None, Any | None]:
     """
     Load SigLIP directly on `meta` device, bind the huge multilingual token
@@ -350,25 +360,33 @@ def _load_siglip_low_ram(
 
     pread_cls = _create_pread_embedding_class()
     pread_emb = pread_cls(sf_path, base_offset, emb_meta, out_dtype=target_dtype)
-    model.text_model.embeddings.token_embedding = pread_emb
+    try:
+        model.text_model.embeddings.token_embedding = pread_emb
 
-    state_dict: dict[str, Any] = {}
-    with safe_open(str(sf_path), framework="pt", device="cpu") as sf:
-        for key in sf.keys():  # noqa: SIM118 - safe_open is not iterable
-            if key == _TOKEN_EMB_KEY:
-                continue
-            if lazy_text_tower and key.startswith("text_model."):
-                continue
-            tensor = sf.get_tensor(key)
-            if tensor.is_floating_point():
-                state_dict[key] = tensor.to(dtype=target_dtype)
-            else:
-                state_dict[key] = tensor.clone()
+        state_dict: dict[str, Any] = {}
+        with safe_open(str(sf_path), framework="pt", device="cpu") as sf:
+            for key in sf.keys():  # noqa: SIM118 - safe_open is not iterable
+                if key == _TOKEN_EMB_KEY:
+                    continue
+                if lazy_text_tower and key.startswith("text_model."):
+                    continue
+                if lazy_vision_tower and key.startswith("vision_model."):
+                    continue
+                tensor = sf.get_tensor(key)
+                if tensor.is_floating_point():
+                    state_dict[key] = tensor.to(dtype=target_dtype)
+                else:
+                    state_dict[key] = tensor.clone()
 
-    model.load_state_dict(state_dict, strict=False, assign=True)
-    del state_dict
-    _materialize_meta_buffers(model)
+        if state_dict:
+            model.load_state_dict(state_dict, strict=False, assign=True)
+        del state_dict
+        _materialize_meta_buffers(model)
+    except Exception:
+        pread_emb.close()
+        raise
     gc.collect()
+    _trim_glibc_heap()
     return model, sf_path, target_dtype
 
 
@@ -711,6 +729,7 @@ class CrossModalService:
         quantize_int8: bool = False,
         low_memory: bool = True,
         lazy_text_tower: bool = False,
+        lazy_vision_tower: bool = False,
     ) -> None:
         if (
             isinstance(ooc_threshold, bool)
@@ -740,6 +759,7 @@ class CrossModalService:
         self.quantize_int8: bool = bool(quantize_int8)
         self.low_memory: bool = bool(low_memory)
         self.lazy_text_tower: bool = bool(lazy_text_tower)
+        self.lazy_vision_tower: bool = bool(lazy_vision_tower)
         self._lock = threading.Lock()
         self.processor: Any | None = None
         self.model: Any | None = None
@@ -748,6 +768,18 @@ class CrossModalService:
         self._using_fallback: bool = True
 
         self._initialize_model()
+
+    def close(self) -> None:
+        """Deterministically close any open pread token embedding file descriptor."""
+        model = self.model
+        if model is None:
+            return
+        text_model = getattr(model, "text_model", None)
+        embeddings = getattr(text_model, "embeddings", None)
+        token_emb = getattr(embeddings, "token_embedding", None)
+        close_fn = getattr(token_emb, "close", None)
+        if callable(close_fn):
+            close_fn()
 
     @property
     def using_fallback(self) -> bool:
@@ -783,6 +815,7 @@ class CrossModalService:
                     local_files_only=self.local_files_only,
                     target_dtype=torch.bfloat16,
                     lazy_text_tower=self.lazy_text_tower,
+                    lazy_vision_tower=self.lazy_vision_tower,
                 )
 
             if model is None:
@@ -817,32 +850,54 @@ class CrossModalService:
             self._model_dtype = None
             self._using_fallback = True
 
-    def _load_text_tower_weights(self) -> list[str]:
-        """Materialize `text_model.*` weights (excluding token_embedding) from safetensors."""
-        assert torch is not None and self.model is not None and self._safetensors_path is not None
+    def _load_tower_weights(self, prefix: str, loaded_keys: list[str]) -> None:
+        """
+        Materialize `<prefix>*` weights (excluding token_embedding) directly onto
+        the model from safetensors, avoiding a duplicate full state_dict copy.
+        Appends each assigned key to `loaded_keys` as it is loaded so callers
+        can release partial loads on exception.
+        """
+        assert (
+            torch is not None
+            and self.model is not None
+            and self._safetensors_path is not None
+        )
         from safetensors import safe_open
 
         target_dtype = self._model_dtype or torch.bfloat16
-        loaded_keys: list[str] = []
-        state_dict: dict[str, Any] = {}
         with safe_open(str(self._safetensors_path), framework="pt", device="cpu") as sf:
             for key in sf.keys():  # noqa: SIM118 - safe_open is not iterable
-                if key == _TOKEN_EMB_KEY or not key.startswith("text_model."):
+                if key == _TOKEN_EMB_KEY or not key.startswith(prefix):
                     continue
+                parts = key.split(".")
+                parent = self.model
+                for part in parts[:-1]:
+                    parent = getattr(parent, part)
+                leaf = parts[-1]
+                existing = getattr(parent, leaf, None)
                 tensor = sf.get_tensor(key)
-                state_dict[key] = (
+                materialized = (
                     tensor.to(dtype=target_dtype)
                     if tensor.is_floating_point()
                     else tensor.clone()
                 )
-                loaded_keys.append(key)
-        self.model.load_state_dict(state_dict, strict=False, assign=True)
-        del state_dict
-        _materialize_meta_buffers(self.model.text_model)
-        return loaded_keys
+                del tensor
+                if existing is None or isinstance(existing, torch.nn.Parameter):
+                    setattr(
+                        parent,
+                        leaf,
+                        torch.nn.Parameter(materialized, requires_grad=False),
+                    )
+                    loaded_keys.append(key)
+                else:
+                    parent.register_buffer(leaf, materialized, persistent=False)
+        tower_name = prefix.rstrip(".")
+        tower = getattr(self.model, tower_name, None)
+        if tower is not None:
+            _materialize_meta_buffers(tower)
 
-    def _release_text_tower_weights(self, loaded_keys: list[str]) -> None:
-        """Return lazy text tower parameters back to `meta` device to free RSS."""
+    def _release_tower_weights(self, loaded_keys: list[str]) -> None:
+        """Return lazy tower parameters back to `meta` device to free RSS."""
         assert torch is not None and self.model is not None
         for key in loaded_keys:
             parts = key.split(".")
@@ -860,6 +915,7 @@ class CrossModalService:
                         requires_grad=False,
                     ),
                 )
+        loaded_keys.clear()
         gc.collect()
         _trim_glibc_heap()
 
@@ -887,7 +943,14 @@ class CrossModalService:
                     )
                     for k, v in image_inputs.items()
                 }
-            image_features = self.model.get_image_features(**image_inputs)
+            lazy_vision_keys: list[str] = []
+            try:
+                if self.lazy_vision_tower and self._safetensors_path is not None:
+                    self._load_tower_weights("vision_model.", lazy_vision_keys)
+                image_features = self.model.get_image_features(**image_inputs)
+            finally:
+                if lazy_vision_keys:
+                    self._release_tower_weights(lazy_vision_keys)
 
             text_inputs = self.processor(
                 text=chunks,
@@ -896,14 +959,14 @@ class CrossModalService:
                 padding="max_length",
                 return_tensors="pt",
             )
-            lazy_keys: list[str] = []
-            if self.lazy_text_tower and self._safetensors_path is not None:
-                lazy_keys = self._load_text_tower_weights()
+            lazy_text_keys: list[str] = []
             try:
+                if self.lazy_text_tower and self._safetensors_path is not None:
+                    self._load_tower_weights("text_model.", lazy_text_keys)
                 text_features = self.model.get_text_features(**text_inputs)
             finally:
-                if lazy_keys:
-                    self._release_text_tower_weights(lazy_keys)
+                if lazy_text_keys:
+                    self._release_tower_weights(lazy_text_keys)
 
         img_np = (
             image_features.detach()

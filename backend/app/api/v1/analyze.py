@@ -22,7 +22,7 @@ from backend.app.schemas.speech_vision import ASRResult, CrossModalResult
 from backend.app.schemas.verdict import AnalysisResponse
 from backend.app.services.asr_service import ASRService
 from backend.app.services.audio_classifier import AudioClassifier
-from backend.app.services.cross_modal import CrossModalService
+from backend.app.services.cross_modal import CrossModalService, _trim_glibc_heap
 from backend.app.services.explainability import (
     compute_pvi,
     compute_vcs,
@@ -85,15 +85,17 @@ def _build_services() -> ServiceContainer:
         local_files_only=True,
         ooc_threshold=settings.SIGLIP_OOC_THRESHOLD,
         lazy_text_tower=True,
+        lazy_vision_tower=True,
     )
     if cross_modal_service.using_fallback:
         logger.info("CrossModalService running offline cosine fallback mode.")
     else:
         logger.info(
-            "CrossModalService loaded real SigLIP (%s, low_memory=%s, lazy_text_tower=%s).",
+            "CrossModalService loaded real SigLIP (%s, low_memory=%s, lazy_text_tower=%s, lazy_vision_tower=%s).",
             cross_modal_service.model_name,
             cross_modal_service.low_memory,
             cross_modal_service.lazy_text_tower,
+            cross_modal_service.lazy_vision_tower,
         )
 
     return ServiceContainer(
@@ -221,6 +223,7 @@ async def analyze_media(
                     asr_lang,
                 ),
             )
+            await asyncio.to_thread(_trim_glibc_heap)
 
         # Combine user caption with speech transcript (when speech was detected)
         text_parts: list[str] = []

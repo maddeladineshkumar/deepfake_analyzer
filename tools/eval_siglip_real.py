@@ -262,6 +262,7 @@ def main() -> int:
     )
     parser.add_argument("--quantize-int8", action="store_true")
     parser.add_argument("--lazy-text", action="store_true")
+    parser.add_argument("--lazy-vision", action="store_true")
     parser.add_argument("--no-low-memory", action="store_true")
     parser.add_argument("--bfloat16", action="store_true")
     parser.add_argument("--fit-calibration", action="store_true")
@@ -273,6 +274,7 @@ def main() -> int:
         quantize_int8=args.quantize_int8,
         low_memory=not args.no_low_memory,
         lazy_text_tower=args.lazy_text,
+        lazy_vision_tower=args.lazy_vision,
     )
     if args.bfloat16 and service.model is not None:
         import torch
@@ -282,6 +284,7 @@ def main() -> int:
     print(
         f"Loaded CrossModalService: using_fallback={service.using_fallback}, "
         f"low_memory={service.low_memory}, lazy_text_tower={service.lazy_text_tower}, "
+        f"lazy_vision_tower={service.lazy_vision_tower}, "
         f"quantize_int8={service.quantize_int8}, "
         f"scale={SIGLIP_SCALE}, bias={SIGLIP_BIAS}, threshold={service.ooc_threshold}"
     )
