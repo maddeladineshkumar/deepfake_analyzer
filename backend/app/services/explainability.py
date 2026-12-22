@@ -283,10 +283,14 @@ def compute_vcs(
     debunk_match: DebunkMatchResult,
     audio_spoof_prob: float | None = None,
     cross_modal_sim: float | None = None,
+    has_panic_keywords: bool = True,
 ) -> float:
     """
     Compute the dynamic modality-normalized Veracity Confidence Score (VCS) in [0.0, 100.0].
     When a Tier 1 PDQ debunk hit is present, it overrides soft weighted scoring.
+    When ``has_panic_keywords`` is False (Tier 4 out-of-context check is gated off),
+    ``cross_modal_sim`` is excluded from the weighted average so benign unrelated captions
+    cannot pull down the authenticity score.
     """
     if debunk_match.matched and debunk_match.record is not None:
         if debunk_match.record.veracity_status == "VERIFIED_AUTHENTIC":
@@ -305,7 +309,11 @@ def compute_vcs(
         weights["audio"] = 0.35
         values["audio"] = max(0.0, 1.0 - clamped_spoof)
 
-    if cross_modal_sim is not None and math.isfinite(cross_modal_sim):
+    if (
+        has_panic_keywords
+        and cross_modal_sim is not None
+        and math.isfinite(cross_modal_sim)
+    ):
         clamped_sim = max(0.0, min(1.0, float(cross_modal_sim)))
         weights["sim"] = 0.40
         values["sim"] = clamped_sim

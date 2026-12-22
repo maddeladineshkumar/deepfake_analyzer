@@ -14,6 +14,7 @@ Files generated:
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import sys
@@ -306,6 +307,11 @@ def evaluate_manifest(manifest_path: Path) -> dict[str, Any]:
                 if cross_modal_result is not None
                 else None
             ),
+            has_panic_keywords=(
+                cross_modal_result.has_panic_keywords
+                if cross_modal_result is not None
+                else False
+            ),
         )
         pred_verdict, auth_score, risk_level, debunk_url = decide_verdict(
             pvi=pvi,
@@ -597,21 +603,41 @@ def plot_confusion_matrix(
     return round(accuracy, 2)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Generate Viva benchmark visualizations.")
+    parser.add_argument(
+        "--output-dir",
+        action="append",
+        dest="output_dirs",
+        type=Path,
+        help="Output directory for generated PNGs (may be repeated).",
+    )
+    args = parser.parse_args(argv)
+
     manifest_path = REPO_ROOT / settings.BENCHMARK_MANIFEST_PATH
     if not manifest_path.exists():
         print(f"ERROR: Benchmark manifest not found at {manifest_path}", file=sys.stderr)
         return 1
 
-    output_dirs = [
-        REPO_ROOT / "docs" / "figures",
-        REPO_ROOT / "frontend" / "public" / "figures",
-    ]
+    output_dirs = (
+        list(args.output_dirs)
+        if args.output_dirs
+        else [
+            REPO_ROOT / "docs" / "figures",
+            REPO_ROOT / "frontend" / "public" / "figures",
+        ]
+    )
 
     metrics = evaluate_manifest(manifest_path)
     mean_latencies = plot_latency_breakdown(metrics, output_dirs)
     aucs = plot_roc_curves(metrics, output_dirs)
     accuracy = plot_confusion_matrix(metrics, output_dirs)
+
+    def _display_dir(d: Path) -> str:
+        try:
+            return str(d.relative_to(REPO_ROOT))
+        except ValueError:
+            return str(d)
 
     summary = {
         "total_manifest": metrics["total_manifest"],
@@ -626,7 +652,7 @@ def main() -> int:
         "aucs": aucs,
         "confusion_matrix_accuracy_pct": accuracy,
         "confusion_matrix": metrics["confusion"].tolist(),
-        "output_dirs": [str(d.relative_to(REPO_ROOT)) for d in output_dirs],
+        "output_dirs": [_display_dir(d) for d in output_dirs],
     }
     print(json.dumps(summary, indent=2))
     return 0
