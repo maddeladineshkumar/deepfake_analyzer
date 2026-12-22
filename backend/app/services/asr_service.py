@@ -11,6 +11,8 @@ import logging
 import math
 import os
 import threading
+import unicodedata
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -51,6 +53,9 @@ DEFAULT_COMPUTE_TYPE: str = "int8"
 DEFAULT_CPU_THREADS: int = 4
 DEFAULT_NUM_WORKERS: int = 1
 DEFAULT_BEAM_SIZE: int = 5
+DEFAULT_MAX_NEW_TOKENS: int = 128
+DEFAULT_DECODE_TIMEOUT_SECONDS: float = 8.0
+PROMPT_OVERLAP_THRESHOLD: float = 0.75
 TARGET_SAMPLE_RATE: int = 16000
 SILENCE_RMS_THRESHOLD: float = 0.005
 MIN_SILENCE_DURATION_MS: int = 500
@@ -166,6 +171,36 @@ def _contains_devanagari(text: str) -> bool:
     return any(0x0900 <= ord(ch) <= 0x097F for ch in text)
 
 
+def _normalize_prompt_tokens(text: str) -> tuple[str, list[str]]:
+    """Lowercase text and keep only Unicode letter/number/mark tokens."""
+    buf: list[str] = []
+    for ch in unicodedata.normalize("NFKC", text).lower():
+        if unicodedata.category(ch)[0] in ("L", "N", "M"):
+            buf.append(ch)
+        else:
+            buf.append(" ")
+    tokens = "".join(buf).split()
+    return " ".join(tokens), tokens
+
+
+def _is_prompt_leakage(text: str, initial_prompt: str) -> bool:
+    """Return True if transcript text echoes or heavily overlaps the initial prompt."""
+    if not text or not initial_prompt:
+        return False
+    t_norm, t_tokens = _normalize_prompt_tokens(text)
+    p_norm, p_tokens = _normalize_prompt_tokens(initial_prompt)
+    if not t_tokens or not p_tokens:
+        return False
+    if len(t_norm) >= 12 and t_norm in p_norm:
+        return True
+    if len(t_tokens) >= 3:
+        t_set = set(t_tokens)
+        p_set = set(p_tokens)
+        if (len(t_set & p_set) / len(t_set)) >= PROMPT_OVERLAP_THRESHOLD:
+            return True
+    return False
+
+
 def _compute_rms(samples: np.ndarray) -> float:
     """Compute root-mean-square energy of a 1-D waveform via float64 accumulation."""
     if samples.size == 0:
@@ -264,6 +299,8 @@ class ASRService:
         download_root: str | None = None,
         local_files_only: bool = False,
         initial_prompt: str = NEUTRAL_INITIAL_PROMPT,
+        max_new_tokens: int | None = DEFAULT_MAX_NEW_TOKENS,
+        decode_timeout_seconds: float | None = DEFAULT_DECODE_TIMEOUT_SECONDS,
     ) -> None:
         if (
             isinstance(cpu_threads, bool)
@@ -301,6 +338,23 @@ class ASRService:
                 "initial_prompt must not contain Devanagari script to avoid "
                 "South Indian language suppression"
             )
+        if max_new_tokens is not None and (
+            isinstance(max_new_tokens, bool)
+            or not isinstance(max_new_tokens, int)
+            or max_new_tokens < 1
+        ):
+            raise ValueError(
+                f"max_new_tokens must be None or >= 1, got {max_new_tokens}"
+            )
+        if decode_timeout_seconds is not None and (
+            isinstance(decode_timeout_seconds, bool)
+            or not isinstance(decode_timeout_seconds, (int, float))
+            or not math.isfinite(decode_timeout_seconds)
+            or decode_timeout_seconds <= 0.0
+        ):
+            raise ValueError(
+                f"decode_timeout_seconds must be None or finite > 0, got {decode_timeout_seconds}"
+            )
 
         self.model_size_or_path: str | None = model_size_or_path
         self.device: str = device.strip()
@@ -311,6 +365,12 @@ class ASRService:
         self.download_root: str | None = download_root
         self.local_files_only: bool = bool(local_files_only)
         self.initial_prompt: str = initial_prompt
+        self.max_new_tokens: int | None = max_new_tokens
+        self.decode_timeout_seconds: float | None = (
+            float(decode_timeout_seconds)
+            if decode_timeout_seconds is not None
+            else None
+        )
 
         self._lock = threading.Lock()
         self.model: Any | None = None
@@ -411,169 +471,169 @@ class ASRService:
             and restore_speech_timestamps is not None
         )
 
-        with self._lock:
-            vad_options = VadOptions(
-                min_silence_duration_ms=MIN_SILENCE_DURATION_MS
+        vad_options = VadOptions(
+            min_silence_duration_ms=MIN_SILENCE_DURATION_MS
+        )
+        speech_chunks = get_speech_timestamps(samples_16k, vad_options)
+        if not speech_chunks:
+            return ASRResult(
+                detected_language="unknown",
+                language_probability=0.0,
+                transcript="",
+                english_translation="",
+                duration_seconds=duration_seconds,
+                has_speech=False,
+                status="OK",
             )
-            speech_chunks = get_speech_timestamps(samples_16k, vad_options)
-            if not speech_chunks:
-                return ASRResult(
-                    detected_language="unknown",
-                    language_probability=0.0,
-                    transcript="",
-                    english_translation="",
-                    duration_seconds=duration_seconds,
-                    has_speech=False,
-                    status="OK",
-                )
 
-            audio_chunks, _ = collect_chunks(samples_16k, speech_chunks)
-            vad_audio = (
-                np.concatenate(audio_chunks, axis=0)
-                if audio_chunks
-                else np.empty(0, dtype=np.float32)
+        audio_chunks, _ = collect_chunks(samples_16k, speech_chunks)
+        vad_audio = (
+            np.concatenate(audio_chunks, axis=0)
+            if audio_chunks
+            else np.empty(0, dtype=np.float32)
+        )
+        if vad_audio.size == 0:
+            return ASRResult(
+                detected_language="unknown",
+                language_probability=0.0,
+                transcript="",
+                english_translation="",
+                duration_seconds=duration_seconds,
+                has_speech=False,
+                status="OK",
             )
-            if vad_audio.size == 0:
-                return ASRResult(
-                    detected_language="unknown",
-                    language_probability=0.0,
-                    transcript="",
-                    english_translation="",
-                    duration_seconds=duration_seconds,
-                    has_speech=False,
-                    status="OK",
-                )
 
-            features = self.model.feature_extractor(vad_audio)
-            if features.ndim < 2 or features.shape[-1] <= 1:
-                return ASRResult(
-                    detected_language="unknown",
-                    language_probability=0.0,
-                    transcript="",
-                    english_translation="",
-                    duration_seconds=duration_seconds,
-                    has_speech=False,
-                    status="OK",
-                )
-
-            nb_max_frames = int(self.model.feature_extractor.nb_max_frames)
-            content_frames = int(features.shape[-1]) - 1
-            first_segment = pad_or_trim(
-                features[:, : min(nb_max_frames, content_frames)]
+        features = self.model.feature_extractor(vad_audio)
+        if features.ndim < 2 or features.shape[-1] <= 1:
+            return ASRResult(
+                detected_language="unknown",
+                language_probability=0.0,
+                transcript="",
+                english_translation="",
+                duration_seconds=duration_seconds,
+                has_speech=False,
+                status="OK",
             )
-            encoder_output = self.model.encode(first_segment)
 
-            is_multilingual = bool(self.model.model.is_multilingual)
-            if lang_hint is None:
-                if not is_multilingual:
-                    detected_language = "en"
-                    language_probability = 1.0
-                else:
-                    lang_results = self.model.model.detect_language(
-                        encoder_output
-                    )[0]
-                    if not lang_results:
-                        logger.warning(
-                            "Whisper language detection returned no candidates; "
-                            "treating segment as non-speech."
-                        )
-                        return ASRResult(
-                            detected_language="unknown",
-                            language_probability=0.0,
-                            transcript="",
-                            english_translation="",
-                            duration_seconds=duration_seconds,
-                            has_speech=False,
-                            status="OK",
-                        )
-                    top_token, top_prob = lang_results[0]
-                    detected_language = (
-                        top_token[2:-2]
-                        if top_token.startswith("<|")
-                        and top_token.endswith("|>")
-                        else str(top_token)
-                    )
-                    if detected_language not in _WHISPER_LANGUAGE_CODES:
-                        logger.warning(
-                            "Unexpected language token %r from Whisper; "
-                            "treating segment as non-speech.",
-                            top_token,
-                        )
-                        return ASRResult(
-                            detected_language="unknown",
-                            language_probability=0.0,
-                            transcript="",
-                            english_translation="",
-                            duration_seconds=duration_seconds,
-                            has_speech=False,
-                            status="OK",
-                        )
-                    prob_f = float(top_prob)
-                    language_probability = (
-                        max(0.0, min(1.0, prob_f))
-                        if math.isfinite(prob_f)
-                        else 0.0
-                    )
-            else:
-                detected_language = (
-                    lang_hint
-                    if (is_multilingual or lang_hint == "en")
-                    else "en"
-                )
+        nb_max_frames = int(self.model.feature_extractor.nb_max_frames)
+        content_frames = int(features.shape[-1]) - 1
+        first_segment = pad_or_trim(
+            features[:, : min(nb_max_frames, content_frames)]
+        )
+        encoder_output = self.model.encode(first_segment)
+
+        is_multilingual = bool(self.model.model.is_multilingual)
+        if lang_hint is None:
+            if not is_multilingual:
+                detected_language = "en"
                 language_probability = 1.0
-
-            tokenizer = Tokenizer(
-                self.model.hf_tokenizer,
-                is_multilingual,
-                task="transcribe",
-                language=detected_language,
-            )
-            options = TranscriptionOptions(
-                beam_size=self.beam_size,
-                best_of=self.beam_size,
-                patience=1.0,
-                length_penalty=1.0,
-                repetition_penalty=1.0,
-                no_repeat_ngram_size=0,
-                log_prob_threshold=-1.0,
-                no_speech_threshold=0.6,
-                compression_ratio_threshold=2.4,
-                condition_on_previous_text=True,
-                prompt_reset_on_temperature=0.5,
-                temperatures=[0.0, 0.2, 0.4, 0.6, 0.8, 1.0],
-                initial_prompt=self.initial_prompt,
-                prefix=None,
-                suppress_blank=True,
-                suppress_tokens=get_suppressed_tokens(tokenizer, [-1]),
-                without_timestamps=False,
-                max_initial_timestamp=1.0,
-                word_timestamps=False,
-                prepend_punctuations="\"'“¿([{-",
-                append_punctuations="\"'.。,，!！?？:：”)]}、",
-                multilingual=False,
-                max_new_tokens=None,
-                clip_timestamps="0",
-                hallucination_silence_threshold=None,
-                hotwords=None,
-            )
-            segments_iter = self.model.generate_segments(
-                features,
-                tokenizer,
-                options,
-                False,
-                encoder_output=encoder_output,
-            )
-            segments = list(
-                restore_speech_timestamps(
-                    segments_iter, speech_chunks, TARGET_SAMPLE_RATE
+            else:
+                lang_results = self.model.model.detect_language(
+                    encoder_output
+                )[0]
+                if not lang_results:
+                    logger.warning(
+                        "Whisper language detection returned no candidates; "
+                        "treating segment as non-speech."
+                    )
+                    return ASRResult(
+                        detected_language="unknown",
+                        language_probability=0.0,
+                        transcript="",
+                        english_translation="",
+                        duration_seconds=duration_seconds,
+                        has_speech=False,
+                        status="OK",
+                    )
+                top_token, top_prob = lang_results[0]
+                detected_language = (
+                    top_token[2:-2]
+                    if top_token.startswith("<|")
+                    and top_token.endswith("|>")
+                    else str(top_token)
                 )
+                if detected_language not in _WHISPER_LANGUAGE_CODES:
+                    logger.warning(
+                        "Unexpected language token %r from Whisper; "
+                        "treating segment as non-speech.",
+                        top_token,
+                    )
+                    return ASRResult(
+                        detected_language="unknown",
+                        language_probability=0.0,
+                        transcript="",
+                        english_translation="",
+                        duration_seconds=duration_seconds,
+                        has_speech=False,
+                        status="OK",
+                    )
+                prob_f = float(top_prob)
+                language_probability = (
+                    max(0.0, min(1.0, prob_f))
+                    if math.isfinite(prob_f)
+                    else 0.0
+                )
+        else:
+            detected_language = (
+                lang_hint
+                if (is_multilingual or lang_hint == "en")
+                else "en"
             )
+            language_probability = 1.0
+
+        tokenizer = Tokenizer(
+            self.model.hf_tokenizer,
+            is_multilingual,
+            task="transcribe",
+            language=detected_language,
+        )
+        options = TranscriptionOptions(
+            beam_size=self.beam_size,
+            best_of=self.beam_size,
+            patience=1.0,
+            length_penalty=1.0,
+            repetition_penalty=1.0,
+            no_repeat_ngram_size=0,
+            log_prob_threshold=-1.0,
+            no_speech_threshold=0.6,
+            compression_ratio_threshold=2.4,
+            condition_on_previous_text=False,
+            prompt_reset_on_temperature=0.5,
+            temperatures=[0.0, 0.2, 0.4, 0.6, 0.8, 1.0],
+            initial_prompt=self.initial_prompt,
+            prefix=None,
+            suppress_blank=True,
+            suppress_tokens=get_suppressed_tokens(tokenizer, [-1]),
+            without_timestamps=False,
+            max_initial_timestamp=1.0,
+            word_timestamps=False,
+            prepend_punctuations="\"'“¿([{-",
+            append_punctuations="\"'.。,，!！?？:：”)]}、",
+            multilingual=False,
+            max_new_tokens=self.max_new_tokens,
+            clip_timestamps="0",
+            hallucination_silence_threshold=None,
+            hotwords=None,
+        )
+        segments_iter = self.model.generate_segments(
+            features,
+            tokenizer,
+            options,
+            False,
+            encoder_output=encoder_output,
+        )
+        segments = list(
+            restore_speech_timestamps(
+                segments_iter, speech_chunks, TARGET_SAMPLE_RATE
+            )
+        )
 
         return self._build_asr_result(
             segments=segments,
             detected_language=detected_language,
             language_probability=language_probability,
             duration_seconds=duration_seconds,
+            initial_prompt=self.initial_prompt,
         )
 
     @staticmethod
@@ -582,12 +642,24 @@ class ASRService:
         detected_language: str,
         language_probability: float,
         duration_seconds: float,
+        initial_prompt: str = "",
     ) -> ASRResult:
-        transcript = " ".join(
-            str(seg.text).strip()
-            for seg in segments
-            if getattr(seg, "text", None) is not None and str(seg.text).strip()
-        ).strip()
+        kept_parts: list[str] = []
+        for seg in segments:
+            raw_text = getattr(seg, "text", None)
+            if raw_text is None:
+                continue
+            seg_text = str(raw_text).strip()
+            if not seg_text:
+                continue
+            if initial_prompt and _is_prompt_leakage(seg_text, initial_prompt):
+                logger.warning("Filtered Whisper prompt-leakage segment: %r", seg_text)
+                continue
+            kept_parts.append(seg_text)
+        transcript = " ".join(kept_parts).strip()
+        if transcript and initial_prompt and _is_prompt_leakage(transcript, initial_prompt):
+            logger.warning("Filtered Whisper prompt-leakage transcript: %r", transcript)
+            transcript = ""
 
         clean_lang = (
             detected_language.strip()
@@ -695,19 +767,32 @@ class ASRService:
                 status="OK",
             )
 
-        try:
-            if self._can_use_single_encode():
-                return self._transcribe_single_encode(
-                    samples_16k=samples_16k,
-                    duration_seconds=duration_seconds,
-                    lang_hint=lang_hint,
+        def _locked_decode() -> ASRResult:
+            timeout = self.decode_timeout_seconds
+            acquired = (
+                self._lock.acquire(timeout=timeout)
+                if timeout is not None
+                else self._lock.acquire()
+            )
+            if not acquired:
+                raise TimeoutError(
+                    f"ASR decode lock busy beyond {timeout or 0.0:.2f}s timeout"
                 )
+            try:
+                if self._can_use_single_encode():
+                    return self._transcribe_single_encode(
+                        samples_16k=samples_16k,
+                        duration_seconds=duration_seconds,
+                        lang_hint=lang_hint,
+                    )
 
-            with self._lock:
+                assert self.model is not None
                 segments_iter, info = self.model.transcribe(
                     samples_16k,
                     language=lang_hint,
                     task="transcribe",
+                    condition_on_previous_text=False,
+                    max_new_tokens=self.max_new_tokens,
                     initial_prompt=self.initial_prompt,
                     vad_filter=True,
                     vad_parameters={
@@ -716,27 +801,33 @@ class ASRService:
                 )
                 segments = list(segments_iter)
 
-            raw_lang = getattr(info, "language", None)
-            detected_language = (
-                str(raw_lang).strip()
-                if raw_lang is not None and str(raw_lang).strip()
-                else "unknown"
-            )
-            raw_prob = getattr(info, "language_probability", 0.0)
-            try:
-                prob_f = float(raw_prob) if raw_prob is not None else 0.0
-            except (TypeError, ValueError):
-                prob_f = 0.0
-            if not math.isfinite(prob_f):
-                prob_f = 0.0
-            language_probability = max(0.0, min(1.0, prob_f))
+                raw_lang = getattr(info, "language", None)
+                detected_language = (
+                    str(raw_lang).strip()
+                    if raw_lang is not None and str(raw_lang).strip()
+                    else "unknown"
+                )
+                raw_prob = getattr(info, "language_probability", 0.0)
+                try:
+                    prob_f = float(raw_prob) if raw_prob is not None else 0.0
+                except (TypeError, ValueError):
+                    prob_f = 0.0
+                if not math.isfinite(prob_f):
+                    prob_f = 0.0
+                language_probability = max(0.0, min(1.0, prob_f))
 
-            return self._build_asr_result(
-                segments=segments,
-                detected_language=detected_language,
-                language_probability=language_probability,
-                duration_seconds=duration_seconds,
-            )
+                return self._build_asr_result(
+                    segments=segments,
+                    detected_language=detected_language,
+                    language_probability=language_probability,
+                    duration_seconds=duration_seconds,
+                    initial_prompt=self.initial_prompt,
+                )
+            finally:
+                self._lock.release()
+
+        try:
+            return self._run_with_timeout(_locked_decode, duration_seconds)
         except MemoryError:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -750,3 +841,48 @@ class ASRService:
                 has_speech=False,
                 status="FAILED",
             )
+
+    def _run_with_timeout(
+        self,
+        fn: Callable[[], ASRResult],
+        duration_seconds: float,
+    ) -> ASRResult:
+        """Execute decode in a daemon worker thread with a hard wall-clock timeout."""
+        timeout = self.decode_timeout_seconds
+        if timeout is None:
+            return fn()
+
+        done = threading.Event()
+        holder: dict[str, Any] = {}
+
+        def _worker() -> None:
+            try:
+                holder["result"] = fn()
+            except BaseException as exc:  # noqa: BLE001
+                holder["exc"] = exc
+            finally:
+                done.set()
+
+        worker = threading.Thread(
+            target=_worker, name="asr-decode-worker", daemon=True
+        )
+        worker.start()
+        if not done.wait(timeout=timeout):
+            logger.warning(
+                "Faster-Whisper decode exceeded %.2fs wall-clock timeout; returning FAILED.",
+                timeout,
+            )
+            return ASRResult(
+                detected_language="unknown",
+                language_probability=0.0,
+                transcript="",
+                english_translation="",
+                duration_seconds=duration_seconds,
+                has_speech=False,
+                status="FAILED",
+            )
+
+        if "exc" in holder:
+            raise holder["exc"]
+        result: ASRResult = holder["result"]
+        return result
