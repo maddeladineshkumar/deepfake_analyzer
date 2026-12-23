@@ -338,6 +338,10 @@ async def analyze_media(
             authenticity_score=auth_score,
             risk_level=risk_level,
             debunk_url=debunk_url,
+            combined_text=combined_text,
+            debunk_match=debunk_match,
+            audio_forensics=audio_forensics,
+            cross_modal=cross_modal_result,
         )
 
     latency_ms = round((time.perf_counter() - start_time) * 1000.0, 2)

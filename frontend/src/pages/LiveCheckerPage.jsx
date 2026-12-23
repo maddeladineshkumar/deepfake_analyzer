@@ -2,7 +2,7 @@ import React, { useRef, useState } from "react";
 import { useAnalysis } from "../App.jsx";
 import WhatsAppBubble from "../components/WhatsAppBubble.jsx";
 import { DEMO_SAMPLES, analyzeMedia } from "../services/api.js";
-import { downloadVerificationBadge } from "../utils/badgeCanvas.js";
+import { downloadVerificationBadge, isBenignForwardOnly } from "../utils/badgeCanvas.js";
 
 const ACCEPTED_EXTENSIONS = ".mp4,.wav,.ogg,.mp3,.jpg,.jpeg,.png,.webp";
 
@@ -31,6 +31,14 @@ const VERDICT_META = {
     icon: "ℹ️",
     className: "verdict-rumor",
   },
+};
+
+const BENIGN_FORWARD_META = {
+  label: "Unverified Forward",
+  description:
+    "Marked as forwarded, with no panic keywords, debunk match, synthetic voice, or context mismatch detected. Check the original source before sharing.",
+  icon: "🔎",
+  className: "verdict-benign-forward",
 };
 
 function ScoreGauge({ title, score, subtitle, variant }) {
@@ -192,9 +200,13 @@ export default function LiveCheckerPage() {
   }
 
   const verdict = analysis?.verdict;
+  const benignForward = isBenignForwardOnly(analysis);
   const verdictMeta = verdict
-    ? VERDICT_META[verdict.verdict_category] || VERDICT_META.UNVERIFIED_RUMOR
+    ? benignForward
+      ? BENIGN_FORWARD_META
+      : VERDICT_META[verdict.verdict_category] || VERDICT_META.UNVERIFIED_RUMOR
     : null;
+  const displayRisk = benignForward ? "LOW-MEDIUM" : verdict?.risk_level;
   const bullets = verdict?.explanation_bullets_regional?.slice(0, 3) || [];
 
   return (
@@ -396,7 +408,7 @@ export default function LiveCheckerPage() {
                   </span>
                   <div className="verdict-heading-group">
                     <div className="verdict-kicker">
-                      {verdict.verdict_category} &middot; Risk: {verdict.risk_level}
+                      {benignForward ? "UNVERIFIED FORWARD" : verdict.verdict_category} &middot; Risk: {displayRisk}
                     </div>
                     <h3 className="verdict-headline regional-text">
                       {verdict.headline_regional}

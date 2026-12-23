@@ -347,6 +347,10 @@
   background: linear-gradient(125deg, #1e3a8a, #1d4ed8);
 }
 
+.verdict-benign-forward {
+  background: linear-gradient(125deg, #334155, #475569);
+}
+
 .verdict-top-row {
   display: flex;
   align-items: flex-start;

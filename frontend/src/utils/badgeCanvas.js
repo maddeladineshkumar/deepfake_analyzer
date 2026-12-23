@@ -135,6 +135,29 @@ function drawRoundedRect(ctx, x, y, width, height, radius) {
   ctx.closePath();
 }
 
+export function isBenignForwardOnly(analysis) {
+  const verdict = analysis?.verdict;
+  if (!verdict || verdict.verdict_category !== "UNVERIFIED_RUMOR") return false;
+  if (analysis?.debunk_match?.matched) return false;
+  if (analysis?.audio_forensics?.is_synthetic) return false;
+  const cm = analysis?.cross_modal;
+  if (cm?.is_out_of_context || cm?.has_panic_keywords) return false;
+  if (Array.isArray(cm?.matched_keywords) && cm.matched_keywords.length > 0) {
+    return false;
+  }
+  const pvi = Number(analysis?.pvi_score);
+  return Number.isFinite(pvi) && pvi > 0 && pvi <= 48;
+}
+
+const BENIGN_FORWARD_PALETTE = {
+  bgStart: "#334155",
+  bgEnd: "#475569",
+  accent: "#CBD5E1",
+  label: "UNVERIFIED FORWARD",
+  badgeFill: "#F1F5F9",
+  badgeText: "#334155",
+};
+
 export function renderVerificationBadge(canvas, analysis) {
   const width = 600;
   const height = 300;
@@ -144,7 +167,10 @@ export function renderVerificationBadge(canvas, analysis) {
   const ctx = canvas.getContext("2d");
   const verdict = analysis?.verdict || {};
   const category = verdict.verdict_category || "UNVERIFIED_RUMOR";
-  const palette = VERDICT_PALETTE[category] || VERDICT_PALETTE.UNVERIFIED_RUMOR;
+  const benignForward = isBenignForwardOnly(analysis);
+  const palette = benignForward
+    ? BENIGN_FORWARD_PALETTE
+    : VERDICT_PALETTE[category] || VERDICT_PALETTE.UNVERIFIED_RUMOR;
   const authScore = Number.isFinite(Number(verdict.authenticity_score))
     ? Math.round(Number(verdict.authenticity_score))
     : 50;
@@ -154,7 +180,9 @@ export function renderVerificationBadge(canvas, analysis) {
   const vcsScore = Number.isFinite(Number(analysis?.vcs_score))
     ? Number(analysis.vcs_score).toFixed(1)
     : "0.0";
-  const riskLevel = verdict.risk_level || "MEDIUM";
+  const riskLevel = benignForward
+    ? "LOW-MEDIUM"
+    : verdict.risk_level || "MEDIUM";
 
   // Background gradient
   const grad = ctx.createLinearGradient(0, 0, width, height);
