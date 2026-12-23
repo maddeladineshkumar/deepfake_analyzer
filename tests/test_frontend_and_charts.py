@@ -332,7 +332,7 @@ const stubCode = code
   .replace('import { useAnalysis } from "../App.jsx";', 'const useAnalysis = () => globalThis.__testCtx;')
   .replace('import WhatsAppBubble from "../components/WhatsAppBubble.jsx";', 'const WhatsAppBubble = () => null;')
   .replace('import { DEMO_SAMPLES, analyzeMedia } from "../services/api.js";', 'const DEMO_SAMPLES = []; const analyzeMedia = async () => ({ ok: false });')
-  .replace('import { downloadVerificationBadge } from "../utils/badgeCanvas.js";', 'const downloadVerificationBadge = () => {};');
+  .replace('import { downloadVerificationBadge, isBenignForwardOnly } from "../utils/badgeCanvas.js";', 'const downloadVerificationBadge = () => {}; const isBenignForwardOnly = () => false;');
 
 globalThis.__React = React;
 const modUrl = "data:text/javascript;base64," + Buffer.from(stubCode).toString("base64");
