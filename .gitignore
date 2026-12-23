@@ -42,3 +42,7 @@ Thumbs.db
 *.bin
 *.safetensors
 !backend/app/models/*.onnx
+
+# Real Evaluation Data (never commit audio/photos/manifests)
+eval_data/*
+!eval_data/README.md
