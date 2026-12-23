@@ -46,3 +46,6 @@ Thumbs.db
 # Real Evaluation Data (never commit audio/photos/manifests)
 eval_data/*
 !eval_data/README.md
+
+# Local Training Runs, Pilot Datasets & Checkpoints (never commit)
+runs/
