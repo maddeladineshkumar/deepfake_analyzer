@@ -307,6 +307,23 @@ const urgencyForward = {
   pvi_score: 65,
   cross_modal: { is_out_of_context: false, has_panic_keywords: false, matched_keywords: [] },
 };
+const benignExclamations = {
+  ...benignEmpty,
+  pvi_score: 52,
+  is_benign_forward: true,
+  cross_modal: { is_out_of_context: false, has_panic_keywords: false, matched_keywords: [] },
+};
+const nonFwdUrgentCtaExplicit = {
+  ...benignEmpty,
+  pvi_score: 35,
+  is_benign_forward: false,
+  cross_modal: { is_out_of_context: false, has_panic_keywords: false, matched_keywords: [] },
+};
+const nonFwdUrgentCtaLegacy = {
+  ...benignEmpty,
+  pvi_score: 35,
+  cross_modal: { is_out_of_context: false, has_panic_keywords: false, matched_keywords: [] },
+};
 const verified = {
   ...benignEmpty,
   verdict: { verdict_category: 'VERIFIED_AUTHENTIC', risk_level: 'LOW' },
@@ -314,6 +331,9 @@ const verified = {
 
 if (!isBenignForwardOnly(benignEmpty)) throw new Error('benignEmpty should be true');
 if (!isBenignForwardOnly(benignCaption)) throw new Error('benignCaption should be true');
+if (!isBenignForwardOnly(benignExclamations)) throw new Error('benignExclamations should be true');
+if (isBenignForwardOnly(nonFwdUrgentCtaExplicit)) throw new Error('nonFwdUrgentCtaExplicit should be false');
+if (isBenignForwardOnly(nonFwdUrgentCtaLegacy)) throw new Error('nonFwdUrgentCtaLegacy should be false');
 if (isBenignForwardOnly(panicCaption)) throw new Error('panicCaption should be false');
 if (isBenignForwardOnly(urgencyForward)) throw new Error('urgencyForward should be false');
 if (isBenignForwardOnly(verified)) throw new Error('verified should be false');
@@ -328,3 +348,116 @@ console.log('OK');
     )
     assert proc.returncode == 0, f"Node check failed:\nSTDOUT:{proc.stdout}\nSTDERR:{proc.stderr}"
     assert "OK" in proc.stdout
+
+
+def test_benign_exclamations_and_non_forwarded_urgent_cta_sync() -> None:
+    """Ensure BE classification matches FE expectations on boundary PVI cases (52.0 and 35.0)."""
+    no_debunk = DebunkMatchResult(matched=False)
+
+    # Forwarded benign wish with 3 exclamation marks: PVI=52, still forward-only.
+    pvi_wish = compute_pvi("Happy birthday!!!", True)
+    assert pvi_wish == 52.0
+    v_wish, _, r_wish, _ = decide_verdict(pvi_wish, 60.0, no_debunk)
+    assert v_wish == "UNVERIFIED_RUMOR"
+    assert r_wish == "MEDIUM"
+    assert is_benign_forward_only(
+        verdict_category=v_wish,
+        pvi=pvi_wish,
+        combined_text="Happy birthday!!!",
+        debunk_match=no_debunk,
+    )
+
+    # Non-forwarded urgent + share CTA: PVI=35, NOT forward-only.
+    pvi_urgent = compute_pvi("urgent!! forward to all!", False)
+    assert pvi_urgent == 35.0
+    v_urgent, _, r_urgent, _ = decide_verdict(pvi_urgent, 60.0, no_debunk)
+    assert v_urgent == "UNVERIFIED_RUMOR"
+    assert r_urgent == "MEDIUM"
+    assert not is_benign_forward_only(
+        verdict_category=v_urgent,
+        pvi=pvi_urgent,
+        combined_text="urgent!! forward to all!",
+        debunk_match=no_debunk,
+    )
+
+
+def test_analyze_endpoint_exposes_is_benign_forward_flag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """POST /api/v1/analyze returns exact is_benign_forward matching offline card wording."""
+    import io
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from PIL import Image
+
+    from backend.app.api.v1 import analyze as analyze_module
+
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 64), (100, 140, 180)).save(buf, format="JPEG")
+    img_bytes = buf.getvalue()
+
+    fake_services = SimpleNamespace(
+        matcher=SimpleNamespace(
+            search_keyframes=lambda _kfs: DebunkMatchResult(matched=False)
+        ),
+        audio_classifier=SimpleNamespace(),
+        asr_service=SimpleNamespace(),
+        cross_modal_service=SimpleNamespace(
+            evaluate_alignment=lambda _kfs, _txt: CrossModalResult(
+                is_out_of_context=False,
+                calibrated_similarity=0.80,
+                raw_similarity=0.10,
+                has_panic_keywords=False,
+                matched_keywords=[],
+                status="OK",
+            )
+        ),
+    )
+
+    test_app = FastAPI()
+    test_app.include_router(analyze_module.router)
+    test_app.state.services = fake_services
+
+    with TestClient(test_app) as client:
+        # 1. Forwarded benign wish with 3 exclamation marks -> PVI 52.0, benign-forward
+        r1 = client.post(
+            "/api/v1/analyze",
+            files={"file": ("wish.jpg", img_bytes, "image/jpeg")},
+            data={
+                "caption": "Happy birthday!!!",
+                "is_forwarded": "true",
+                "target_language": "en",
+            },
+        )
+        assert r1.status_code == 200
+        d1 = r1.json()
+        assert d1["pvi_score"] == 52.0
+        assert d1["verdict"]["verdict_category"] == "UNVERIFIED_RUMOR"
+        assert d1["verdict"]["risk_level"] == "MEDIUM"
+        assert d1["is_benign_forward"] is True
+        assert d1["verdict"]["headline_regional"] == "Unverified - check before sharing"
+
+        # 2. Non-forwarded urgent + share CTA -> PVI 35.0, NOT benign-forward
+        r2 = client.post(
+            "/api/v1/analyze",
+            files={"file": ("urgent.jpg", img_bytes, "image/jpeg")},
+            data={
+                "caption": "urgent!! forward to all!",
+                "is_forwarded": "false",
+                "target_language": "en",
+            },
+        )
+        assert r2.status_code == 200
+        d2 = r2.json()
+        assert d2["pvi_score"] == 35.0
+        assert d2["verdict"]["verdict_category"] == "UNVERIFIED_RUMOR"
+        assert d2["verdict"]["risk_level"] == "MEDIUM"
+        assert d2["is_benign_forward"] is False
+        assert (
+            d2["verdict"]["headline_regional"]
+            == "Caution: Unverified forward with panic cues"
+        )

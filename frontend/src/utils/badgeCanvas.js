@@ -138,6 +138,9 @@ function drawRoundedRect(ctx, x, y, width, height, radius) {
 export function isBenignForwardOnly(analysis) {
   const verdict = analysis?.verdict;
   if (!verdict || verdict.verdict_category !== "UNVERIFIED_RUMOR") return false;
+  if (typeof analysis?.is_benign_forward === "boolean") {
+    return analysis.is_benign_forward;
+  }
   if (analysis?.debunk_match?.matched) return false;
   if (analysis?.audio_forensics?.is_synthetic) return false;
   const cm = analysis?.cross_modal;
@@ -145,8 +148,10 @@ export function isBenignForwardOnly(analysis) {
   if (Array.isArray(cm?.matched_keywords) && cm.matched_keywords.length > 0) {
     return false;
   }
+  // Legacy fallback when is_benign_forward is absent: forwarded flag adds +40 PVI,
+  // while non-forwarded urgency+CTA alone maxes out at 35 PVI.
   const pvi = Number(analysis?.pvi_score);
-  return Number.isFinite(pvi) && pvi > 0 && pvi <= 48;
+  return Number.isFinite(pvi) && pvi >= 40 && pvi <= 48;
 }
 
 const BENIGN_FORWARD_PALETTE = {

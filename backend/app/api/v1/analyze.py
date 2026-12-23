@@ -30,6 +30,7 @@ from backend.app.services.explainability import (
     decide_verdict,
     generate_fact_card,
     generate_offline_fact_card,
+    is_benign_forward_only,
 )
 from backend.app.services.perceptual_matcher import PerceptualMatcher
 from backend.app.services.preprocessor import preprocess_media
@@ -344,6 +345,14 @@ async def analyze_media(
             cross_modal=cross_modal_result,
         )
 
+    benign_forward = is_benign_forward_only(
+        verdict_category=verdict_category,
+        pvi=pvi,
+        combined_text=combined_text,
+        debunk_match=debunk_match,
+        audio_forensics=audio_forensics,
+        cross_modal=cross_modal_result,
+    )
     latency_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
     return AnalysisResponse(
         verdict=fact_card,
@@ -354,6 +363,7 @@ async def analyze_media(
         audio_forensics=audio_forensics,
         asr=asr_result,
         cross_modal=cross_modal_result,
+        is_benign_forward=benign_forward,
     )
 
 

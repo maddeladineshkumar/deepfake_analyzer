@@ -48,3 +48,4 @@ class AnalysisResponse(BaseModel):
     audio_forensics: AudioSpoofResult | None = None
     asr: ASRResult | None = None
     cross_modal: CrossModalResult | None = None
+    is_benign_forward: bool = False
