@@ -94,10 +94,10 @@ export default function TelemetryGuidePage() {
             </span>
           </div>
           <div className="stat-box stat-box-warn">
-            <span className="stat-label">Memory Budget (Honest RSS Note)</span>
-            <span className="stat-value">Target &lt; 1.2 GiB</span>
+            <span className="stat-label">Measured Memory (Parent + ASR Worker Sum)</span>
+            <span className="stat-value">0.91 GiB idle &middot; 2.17 GiB peak</span>
             <span className="stat-sub">
-              Observed ~1.4 GiB RSS with real Faster-Whisper loaded on CPU.
+              Exceeds 1.2 GiB target under concurrent load (1,202 MB resting, 2,113 MB peak RSS, 2,224 MB sum VmHWM with real SigLIP lazy-loaded + Whisper subprocess).
             </span>
           </div>
         </div>
@@ -156,6 +156,17 @@ export default function TelemetryGuidePage() {
             <li>No verifiable date, location, or official police / news attribution.</li>
             <li>&ldquo;Forwarded many times&rdquo; badge combined with frightening claims.</li>
             <li>Verify voice alerts directly by calling the sender or local authorities.</li>
+          </ul>
+        </article>
+
+        <article className="card guide-card">
+          <div className="guide-icon" aria-hidden="true">⚖️</div>
+          <h3>Honest Phase 1 Model Limits</h3>
+          <ul className="safety-list">
+            <li>Real SigLIP runs lazily (calibrated in-sample on 12 photos, n=36), using panic-keyword gating + low similarity; subtle wrong-city/year edits are not detected (0/10 prior probe).</li>
+            <li>AASIST-L flags 6/6 real Indic voices and struggles on 44.1 kHz web audio (domain shift).</li>
+            <li>PDQ breaks on crops (5–20%), letterbox borders, and horizontal flips.</li>
+            <li>Whisper small Indic LID is weak (Urdu confusion, 8 s Telugu timeouts).</li>
           </ul>
         </article>
       </div>

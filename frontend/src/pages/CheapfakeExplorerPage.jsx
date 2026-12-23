@@ -272,9 +272,9 @@ export default function CheapfakeExplorerPage() {
                   }`}
                   style={{ width: `${calPct}%` }}
                 />
-                <div className="similarity-threshold" style={{ left: "25%" }} title="OOC Threshold 0.25" />
+                <div className="similarity-threshold" style={{ left: "45%" }} title="OOC Threshold 0.45" />
               </div>
-              <div className="field-note">OOC decision threshold: 0.25 (vertical marker)</div>
+              <div className="field-note">OOC decision threshold: 0.45 (vertical marker)</div>
               <div className="keyword-chip-row">
                 <span className="keyword-label">Matched Panic / Urgency Cues:</span>
                 {detectedKeywords.length > 0 ? (
