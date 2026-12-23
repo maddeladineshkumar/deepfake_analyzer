@@ -14,7 +14,7 @@
 - **Tier 2 — AASIST-L ONNX INT8 (In-Domain & Codec Trap):** On the **ASVspoof 2019 LA unseen `test` split** (`n=40`, 20 bonafide + 20 spoof across **11 unseen attacks `A08`–`A18`**), achieved **97.50% accuracy**, **100.0% recall (20/20)**, **95.0% specificity (19/20)**, **F1 = 97.56%**, **ROC AUC = 1.0000**, **EER = 0.0%**. Zero accuracy drop under **WhatsApp Opus 16 kbps `.ogg`**, **Opus 24 kbps `.ogg`**, and **MP3 32 kbps** (**95.0% acc / AUC 1.0000** each). Runs in **`92.63 ms` median** on CPU and adds only **`+12.7 MB` RAM**.
 - **Tier 3 — Faster-Whisper `small` INT8 (English, subprocess-isolated):** Re-verified on the exact `tests/benchmark_data/audio/authentic_audio_1..5.wav` files: **5/5 (`100.0%`)** English LID (`p = 0.732–0.985`), accurate transcripts, **`1.78–2.22 s`** warm latency (`3.26 s` on the first clip including worker spawn). *(The earlier 10 external English clips and 6 Indic clips were stored in an unavailable scratch dir and were NOT re-run in the Dec 23 close-out.)*
 - **Tier 4 — Real Google SigLIP (`google/siglip-base-patch16-256-multilingual`, lazy tower loading):** Running live (no fallback!). On the **same 12 photos used for calibration (`n=36`, blatant mismatches, in-sample, small-n)**, achieved `36/36` accuracy with `panic_kw_recall_ooc = 6/6` Indic + `12/12` EN. On the fresh benign probe: `144/144` non-forwarded and `144/144` forwarded benign 12×12 pairs avoided false `MISLEADING_OUT_OF_CONTEXT`, and `5/5` panic spot-checks (EN ×2, HI, TA, TE) were flagged. *(Critical caveat: similarity alone does NOT separate benign-unrelated captions from mismatched panic captions — see §7.4.)*
-- **Live Gemini (`gemini-2.5-flash`, `LLM_TIMEOUT_SECONDS=5.0`):** Re-verified across **20 live calls spaced `3 s` apart**: **20/20 succeeded** (`0` logged timeouts, `0` `503`s, `0` `429`s), latency `min 1,600.0 ms`, `p50 2,144.1 ms`, `p95 2,456.2 ms`, `max 2,937.7 ms`, `mean 2,149.8 ms`.
+- **Live Gemini (`gemini-2.5-flash`, `LLM_TIMEOUT_SECONDS=5.0`):** Re-verified across **20 live calls spaced `3 s` apart**: **20/20 succeeded** (`0` logged timeouts, `0` `503`s, `0` `429`s), latency `min 1,600.0 ms`, `p50 2,144.1 ms`, `p95 2,456.3 ms`, `max 2,937.7 ms`, `mean 2,149.8 ms`.
 - **Stability & Privacy:** 3-minute 3-client concurrent mix (`IMAGE` + `AUDIO` + `VIDEO`, **150 requests**) completed with **0.0% error rate (0/150)** and **1 single ASR worker PID** (zero respawns/leaks). Zero-persistent-disk design keeps media bytes in RAM.
 
 ### Critical Real-World Limitations Found (Do Not Hide in Viva!)
@@ -45,7 +45,7 @@
 | **ML / Forensics Stack** | `onnxruntime==1.32.0`, `faster-whisper==1.2.1`, `ctranslate2==4.9.1`, `transformers==4.48.3`, `torch==2.5.1+cpu`, `faiss-cpu==1.16.0`, `pdqhash==0.2.8`, `sentencepiece==0.2.3`, `protobuf==5.29.6`, `google-genai==3.6.1` |
 | **Media / Plotting** | `ffmpeg` (`/usr/bin/ffmpeg`), `matplotlib==3.10.0`, `seaborn==0.13.2`, `soundfile==0.13.1`, `httpx==0.28.1` |
 | **Frontend Runtime** | `node v26.13.1`, `npm 11.20.0`, React `^18.3.1`, `react-dom ^18.3.1`, `react-router-dom ^6.28.0`, Vite `^6.0.7` (resolved `v6.4.6`) |
-| **Git Baseline** | Phase 1 close-out on `main` (follows `6f4c6e8`, `405ca02`) |
+| **Git Baseline** | Phase 1 close-out on `main` (includes `is_benign_forward` BE/FE sync fix) |
 
 ---
 
@@ -71,16 +71,16 @@ flowchart LR
   - `services/preprocessor.py` — In-memory decoding, EXIF orientation normalization, `16 kHz` mono audio resampling, video keyframe extraction, magic-byte/corrupt/size guards.
   - `services/perceptual_matcher.py` — 256-bit Meta PDQ hashing (`pdqhash`) packed to 32-byte `uint8` + `faiss.IndexBinaryFlat(256)` (`faiss.omp_set_num_threads(1)` to avoid OpenMP barrier spikes).
   - `services/audio_classifier.py` — AASIST-L ONNX INT8 inference (`ORT_DISABLE_TELEMETRY=1`), `(1, 64600)` slices with 200-sample Hann cross-fade padding, `P(spoof) = sigmoid(logit_0 - logit_1)`, silence (`RMS < 0.005`) and duration (`< 1.0 s`) guards, ZCR acoustic fallback.
-  - `services/asr_service.py` — Faster-Whisper `small` CTranslate2 INT8 (`CT2_USE_EXPERIMENTAL_PACKED_GEMM=1`), Silero VAD, unbiased Romanized prompt (`"WhatsApp forwarded audio message. Indian news, politics, and local events."`).
+  - `services/asr_service.py` — Faster-Whisper `small` CTranslate2 INT8 (`CT2_USE_EXPERIMENTAL_PACKED_GEMM=1`), isolated in a killable stdio subprocess worker (`8.0 s` decode timeout, `ASR_CPU_THREADS=2`), Silero VAD, unbiased Romanized prompt (`"WhatsApp forwarded audio message. Indian news, politics, and local events."`), coverage-based leakage filter.
   - `services/cross_modal.py` — Multilingual SigLIP wrapper (`max_length=64`, overlapping 40-word chunking with 10-word overlap, lazy per-tower loading from safetensors, calibration `scale=40.0, bias=-1.6, threshold=0.45`), shared Unicode word-boundary regex + zero-width obfuscation stripping for Latin + Devanagari/Tamil/Telugu panic keywords, and offline cosine fallback.
   - `services/explainability.py` — `compute_pvi`, `compute_vcs`, `decide_verdict`, Gemini structured JSON generation (`google-genai`), and native-script offline templates (`en`, `hi`, `te`, `ta`).
 - **Frontend (`frontend/`, pure HTML5 + CSS3 + JavaScript — zero TS, zero Tailwind, zero Streamlit):**
   - `src/pages/LiveCheckerPage.jsx` (`/`) — Drag-and-drop uploader (recursion-safe, keyboard accessible, value-reset on clear/change), `WhatsAppBubble` preview (`Just now ✓✓`), Verdict Banner, VCS & PVI SVG gauges, 3 regional explanation bullets, clipboard reply copy, and `600×300` PNG Verification Seal download (`src/utils/badgeCanvas.js`).
   - `src/pages/ForensicLabPage.jsx` (`/forensics`) — Client-side Web Audio API waveform canvas (`RMS`, `peak`, `duration`, `sampleRate`, `AudioContext` closed in `finally`), guard status badges, AASIST-L split probability bar, image/3-keyframe `<video>` preview (`10%`, `50%`, `90%` with timeout & cleanup), Hamming distance meter (zoomed `0–64` bar, adjustable `0–30` threshold slider), and matched `DebunkRecord` card.
   - `src/pages/CheapfakeExplorerPage.jsx` (`/explorer`) — Visual vs. ASR transcript/translation/caption comparator, calibrated/raw similarity meter (`0.45` threshold marked), Unicode word-boundary panic keyword highlighter, live `GET /api/v1/debunks` corpus browser with search/category filter, and state-safe `"Load in Live Checker"`.
-  - `src/pages/TelemetryGuidePage.jsx` (`/telemetry`) — 5-stage pipeline stepper, live request/audio latencies, honest RSS note, 3 embedded benchmark charts (`/figures/*.png`), and 3 citizen safety cards (Codec Trap, `/dev/shm` privacy guarantee, red-flag tips).
+  - `src/pages/TelemetryGuidePage.jsx` (`/telemetry`) — 5-stage pipeline stepper, live request/audio latencies, measured summed RSS/VmHWM memory card (`0.91 GiB idle · 2.17 GiB peak`), 3 embedded benchmark charts (`/figures/*.png`), and 4 guide cards (Codec Trap, `/dev/shm` privacy guarantee, red-flag tips, Honest Phase 1 Model Limits).
 - **Tooling (`tools/`):** `export_aasist_onnx.py` (621 LOC), `generate_viva_charts.py` (636 LOC), `mock_benchmark_dataset_generator.py` (290 LOC).
-- **Tests (`tests/`):** **154 total test functions** across 8 files (`147` Phase 1–4 backend + `7` Phase 5 frontend/chart/Node tests; `test_pipeline_e2e.py`: 21, `test_preprocessor.py`: 51, `test_perceptual_matcher.py`: 22, `test_audio_classifier.py`: 20, `test_cross_modal.py`: 15, `test_asr_service.py`: 11, `test_phase1_phase2_integration.py`: 7, `test_frontend_and_charts.py`: 7).
+- **Tests (`tests/`):** **184 test functions across 11 files** (**196 collected/passed pytest cases** including parametrization; `test_preprocessor.py`: 51, `test_perceptual_matcher.py`: 22, `test_audio_classifier.py`: 20, `test_pipeline_e2e.py`: 20, `test_cross_modal.py`: 19, `test_asr_service.py`: 11, `test_phase1_fixes.py`: 11, `test_phase1b_fixes.py`: 9, `test_phase1_phase2_integration.py`: 7, `test_frontend_and_charts.py`: 7, `test_phase1c_closeout.py`: 7).
 
 ---
 
@@ -98,9 +98,9 @@ flowchart LR
 
 ## 5. What Is Genuinely Novel / Technically Interesting
 
-1. **Evidence-Gated Cascaded CPU Architecture:** Instead of running a heavy LLM or VLM blindly on every WhatsApp forward, requests traverse progressively costlier local tiers (`PDQ+FAISS ~3–11 ms` → `AASIST-L INT8 ~93–108 ms` → `Whisper INT8 ~1.3 s` → `Cross-Modal`), reserving LLM calls strictly for structured citizen-readable translation and explanation — with zero persistent disk storage (`BytesIO` / RAM-only processing).
+1. **Evidence-Gated Cascaded CPU Architecture:** Instead of running a heavy LLM or VLM blindly on every WhatsApp forward, requests traverse progressively costlier local tiers (`PDQ+FAISS ~3–11 ms` → `AASIST-L INT8 ~93–108 ms` → `Whisper INT8 ~1.78–2.22 s warm subprocess` → `Cross-Modal`), reserving LLM calls strictly for structured citizen-readable translation and explanation — with zero persistent disk storage (`BytesIO` / RAM-only processing).
 2. **Privacy & Telemetry Hardening:** Explicitly disables ONNX Runtime background telemetry (`ORT_DISABLE_TELEMETRY=1`), strips EXIF metadata, caps image pixel budgets (`50 MP` / `12,000 px`), rejects corrupt/spoofed magic bytes (`HTTP 400`/`415`), sanitizes error payloads (`PanicShieldError`), and handles path-traversal filenames cleanly.
-3. **Unbiased Multilingual Whisper Prompting + Chunked Cross-Modal Guards:** Neutral Romanized initial prompt prevents Devanagari script bias against Tamil/Telugu (confirmed: Tamil `2/2` and Telugu `2/3` detected cleanly, though prompt leakage appeared on 1 Telugu clip), and `max_length=64` overlapping word chunking prevents silent truncation on long code-mixed WhatsApp forwards.
+3. **Unbiased Multilingual Whisper Prompting + Chunked Cross-Modal Guards:** Neutral Romanized initial prompt prevents Devanagari script bias against Tamil/Telugu (confirmed: Tamil `2/2` and Telugu `2/3` detected cleanly; pre-fix prompt leakage appeared on 1 Telugu clip and is now blocked by the coverage-based filter), and `max_length=64` overlapping word chunking prevents silent truncation on long code-mixed WhatsApp forwards.
 4. **Unicode-Aware Panic Detection & Indic-Safe Client Canvas Seal:** `cross_modal.py` strips zero-width obfuscators (`\u200b`, `\u200e`, `\u200f`, `\u00ad`, `\ufeff`) and enforces word boundaries to resist both evasion and benign-substring false positives. The React frontend generates downloadable `600×300` PNG verification seals locally via HTML5 `<canvas>` using `Intl.Segmenter` grapheme segmentation so Indic combining marks/matras stay intact.
 5. **Graceful Offline Degradation:** Even with zero internet, missing SigLIP weights, or Gemini `5xx`/timeouts, every API endpoint returns a valid schema-compliant `AnalysisResponse` with native-script explanations (`en`, `hi`, `te`, `ta`).
 
@@ -216,7 +216,7 @@ Generated by `.venv/bin/python tools/generate_viva_charts.py` over `tests/benchm
   - `authentic_audio_4.wav`: `en` (`0.965`), `1,963.0 ms`, `"According to the criteria, he is qualified for Scotland."`
   - `authentic_audio_5.wav`: `en` (`0.732`), `2,217.9 ms`, `"For the Scottish judges, the affair is very delicate and unique."`
 - **Earlier Dec 21 English baseline (`n=10`, external scratch dir NOT present on Dec 23 — NOT re-run):** **10/10 (`100.0%`)**, probability `0.732–0.994`, latency `1,141.9–1,379.4 ms`. *(Warm subprocess latency on the 5 benchmark clips is `~0.5–0.8 s` higher than earlier in-process `1.14–1.38 s` due to stdio IPC + thread cap `ASR_CPU_THREADS=2`.)*
-- **Earlier Dec 21 Indic Language ID (`n=6`, external scratch dir NOT present on Dec 23 — NOT re-run):** **4/6 (`66.7%`)**:
+- **Earlier Dec 21 Indic Language ID (`n=6`, external scratch dir NOT present on Dec 23 — NOT re-run):** **4/6 (`66.7%`)** (`DEFAULT_DECODE_TIMEOUT_SECONDS = 8.0` is now enforced in the killable subprocess worker; `te_01`/`te_02` were not re-run on Dec 23 because the scratch dir was unavailable):
 
 | File | Expected | Detected (Prob) | Dec 21 Latency | Observed Transcript / Quality |
 | :--- | :---: | :---: | :---: | :--- |
@@ -259,17 +259,17 @@ Real `google/siglip-base-patch16-256-multilingual` (`using_fallback = False`, `s
 
 ### 7.5 Suite E — Keyword Edge Cases, FastAPI Security E2E & Live Gemini Check
 
-#### Keyword Precision & Obfuscation Comparison (`cross_modal.py` vs. `explainability.py`)
+#### Keyword Precision & Obfuscation Comparison (`cross_modal.py` vs. `explainability.py`, Before & After Fix)
 
-| Test Text | `cross_modal.py` Matched Keywords (Regex + ZW-Strip) | `explainability.py` `compute_pvi` (Naive Substring) | Assessment |
-| :--- | :--- | :---: | :--- |
-| `"A patriot visited the chariot museum and recorded in 1440p quality."` | `[]` (**Clean**) | **`25.0`** *(false hit: `riot`, `144`)* | Bug in `compute_pvi` |
-| `"Old Bombay street food recipe video from 2019."` | `[]` (**Clean**) | **`25.0`** *(false hit: `bomb`)* | Bug in `compute_pvi` |
-| `"Warning label printed clearly on the medicine bottle."` | `["warning"]` | `25.0` | Lexical ambiguity |
-| `"The doctor discussed panic disorder symptoms calmly."` | `[]` (**Clean**) | `0.0` | Clean |
-| `"c\u200burfew imposed tonight, k\u200bidnapping alert!"` | `["curfew", "kidnapping"]` (**Caught**) | **`4.0`** *(missed both!)* | Bug in `compute_pvi` |
-| `"b\u00adomb blast reported! jaldi\u200b share karo!"` | `["bomb", "blast", "jaldi share karo"]` (**Caught**) | `33.0` | Partially caught |
-| `"Section 1\u200b44 declared near station! danga!"` | `["danga", "144"]` (**Caught**) | `33.0` | Partially caught |
+| Test Text | `cross_modal.py` Matched Keywords (Regex + ZW-Strip) | `compute_pvi` Before (Dec 21, Naive Substring) | `compute_pvi` After (Dec 23, Shared Regex) | Assessment |
+| :--- | :--- | :---: | :---: | :--- |
+| `"A patriot visited the chariot museum and recorded in 1440p quality."` | `[]` (**Clean**) | `25.0` *(false hit: `riot`, `144`)* | **`0.0`** | **Fixed** — false hits eliminated |
+| `"Old Bombay street food recipe video from 2019."` | `[]` (**Clean**) | `25.0` *(false hit: `bomb`)* | **`0.0`** | **Fixed** — false hit eliminated |
+| `"Warning label printed clearly on the medicine bottle."` | `["warning"]` | `25.0` | `25.0` | Lexical ambiguity (open) |
+| `"The doctor discussed panic disorder symptoms calmly."` | `[]` (**Clean**) | `0.0` | **`0.0`** | Clean |
+| `"c\u200burfew imposed tonight, k\u200bidnapping alert!"` | `["curfew", "kidnapping"]` (**Caught**) | `4.0` *(missed both!)* | **`29.0`** | **Fixed** — obfuscated terms caught |
+| `"b\u00adomb blast reported! jaldi\u200b share karo!"` | `["bomb", "blast", "jaldi share karo"]` (**Caught**) | `33.0` | **`48.0`** | **Fixed** — soft-hyphen/ZW caught |
+| `"Section 1\u200b44 declared near station! danga!"` | `["danga", "144"]` (**Caught**) | `33.0` | **`33.0`** | Both keywords caught |
 
 #### FastAPI End-to-End & Security Checks (Real Media via `TestClient`)
 
@@ -287,7 +287,7 @@ Real `google/siglip-base-patch16-256-multilingual` (`using_fallback = False`, `s
 #### Live Gemini Check (`gemini-2.5-flash`, `LLM_TIMEOUT_SECONDS=5.0`, Dec 23 Re-Run)
 - Configured: `True` (read from `.env` at runtime; `.env` never printed or committed).
 - **Dec 21 baseline (`1.8 s` timeout):** **3/3 FastAPI E2E calls** logged `ServerError`; **1/1 direct check** hit `ReadTimeout` at `1,810.6 ms`.
-- **Dec 23 re-run (`5.0 s` timeout, `X-Server-Timeout >= 10 s`, 20 calls spaced `3 s` apart, circuit breaker reset between calls):** **20/20 live calls returned valid cards with `0` logged warnings** (`0` timeout, `0` `503`, `0` `429`). Latency: `min 1,600.0 ms`, `p50 2,144.1 ms`, `p95 2,456.2 ms`, `max 2,937.7 ms`, `mean 2,149.8 ms`. *(8 of 10 EN calls matched the prompt-requested headline verbatim — verified via spot-check to contain live-generated bullets, not offline fallback.)*
+- **Dec 23 re-run (`5.0 s` timeout, `X-Server-Timeout >= 10 s`, 20 calls spaced `3 s` apart, circuit breaker reset between calls):** **20/20 live calls returned valid cards with `0` logged warnings** (`0` timeout, `0` `503`, `0` `429`). Latency: `min 1,600.0 ms`, `p50 2,144.1 ms`, `p95 2,456.3 ms`, `max 2,937.7 ms`, `mean 2,149.8 ms`. *(8 of 10 EN calls echoed the prompt-requested headline verbatim; an instrumented 3-call follow-up spot-check confirmed live-generated bullets — `same_bullets=False`, `0` warnings, `2,292.6–2,626.4 ms`, including `en` `"Happy birthday!!!"` at `PVI=52.0`.)*
 
 ---
 
@@ -308,7 +308,7 @@ Measured against a live `uvicorn backend.app.main:app` subprocess (`cold start =
 - **Workload:** `150` requests (`49 IMAGE`, `50 AUDIO`, `51 VIDEO` mixing `test_av_video.mp4` + `edge_silent_cctv.mp4`)
 - **Error rate:** **`0.0%` (`0 / 150` errors)**; **only 1 worker PID seen** (`28856` — no leaks/respawns)
 - **Peak sampled summed RSS:** **`2,113.2 MB` (`2.06 GiB`)** (parent `1,536.3 MB` + worker `679.9 MB`)
-- **Peak sum of `VmHWM`:** **`2,224.2 MB` (`2.17 GiB`)** (parent `1,536.3 MB` + worker `687.8 MB`) — **EXCEEDS the `< 1.2 GiB` target**
+- **Peak sum of `VmHWM`:** **`2,224.2 MB` (`2.17 GiB`)** (parent `1,536.3 MB` + worker `687.8 MB`) — **EXCEEDS the `< 1.2 GiB` target** *(note: the `1.16 MB` lower `after_3min_concurrent` parent HWM `1,535.2 MB` reflects `/proc/<pid>/status` `VmHWM` counter-flush jitter on Linux 7.0)*
 - **Peak summed threads:** **`83`**
 
 | Modality | Count | Errors | Sequential Latency | Concurrent p50 | Concurrent p95 | Concurrent Max |
@@ -330,18 +330,22 @@ Measured against a live `uvicorn backend.app.main:app` subprocess (`cold start =
 | **Whisper prompt leakage, hangs & `resource_tracker` leak** | `te_00` leaked prompt verbatim; `te_01`/`02` spiked `38–41 s` | Coverage-based leakage filter, `condition_on_previous_text=False`, `max_new_tokens=128`, `8.0s` timeout, killable stdio subprocess worker (`1` PID across 150 concurrent reqs) |
 | **VCS dragged down by benign unrelated captions** | `cross_modal_sim` weighted even when `has_panic_keywords=False` | Gated `cross_modal_sim` out of `compute_vcs` when `has_panic_keywords=False` |
 | **Memory/thread contention & FFmpeg errno leak** | Unbounded threads, ORT arena growth, raw `[Errno -N]` in HTTP errors | Disabled ORT arena, serialized AASIST `run`, capped threads (`TORCH=2/1, ONNX=2, ASR=2`), lazy semaphore, `malloc_trim(0)`, errno stripped |
-| **Harsh wording on plain forwarded benign messages** | `UNVERIFIED_RUMOR` / `MEDIUM` with `"Caution: Unverified forward with panic cues"` | Kept API enum/scoring unchanged; added softer `"Unverified - check before sharing"` & `LOW-MEDIUM` wording in 4 languages + Gemini prompt + React UI/PNG seal |
+| **Harsh wording & BE/FE mismatch on benign forwards** | `UNVERIFIED_RUMOR` / `MEDIUM` with `"Caution: Unverified forward with panic cues"`; frontend `pvi <= 48` heuristic disagreed on `Happy birthday!!!` (`PVI=52`) and non-forwarded `urgent!! forward to all!` (`PVI=35`) | Kept API enum/scoring unchanged; added softer `"Unverified - check before sharing"` & `LOW-MEDIUM` wording in 4 languages + Gemini prompt + React UI/PNG seal, and exposed `is_benign_forward` directly from backend for exact BE/FE parity |
 
 ---
 
 ## 10. Verification Record (Automated Tests, Build & Live Browser)
 
 - **Automated Test Suite (`pytest`):**
-  - Full Phase 1–5 suite prior to final targeted dropzone/ROC-label polish: **`152 passed`** (`147` backend + `5` initial Phase 5 tests).
-  - Updated Phase 5 suite (`tests/test_frontend_and_charts.py`): **`7 passed`** (regenerates & byte-compares all 3 PNGs in `docs/figures/` & `frontend/public/figures/`, pure-NumPy ROC edge cases, zero TS/Tailwind/Streamlit check, Vite production build, `badgeCanvas.js` wrapping/truncation checks, dynamic ROC subtitle branch tests, and `esbuild`-transformed `LiveCheckerPage.jsx` dropzone recursion/re-upload tests).
-- **Static Checks:** `mypy --explicit-package-bases --ignore-missing-imports backend tests tools` → **`0 errors` (33 files)**; `ruff check tools/generate_viva_charts.py tests/test_frontend_and_charts.py` → **`All checks passed!`**.
-- **Production Build:** `cd frontend && npm run build` → **`dist/assets/index-CRHq2Dk9.js` `227.30 kB` (`gzip 73.60 kB`), CSS `23.27 kB`**, built in **`551 ms`**.
-- **Live Browser Verification (`http://127.0.0.1:5173` → `127.0.0.1:8000`):**
+  - Full Phase 1 close-out suite after the `is_benign_forward` BE/FE sync fix: **`196 passed, 15 warnings` in `152.99 s`** (`0` failures; `184` test functions across `11` files expanded by parametrization).
+  - `tests/test_phase1c_closeout.py` + `tests/test_frontend_and_charts.py` cover benign-forward vs. panic-forward in all 4 languages, `Happy birthday!!!` (`PVI=52`) and non-forwarded `urgent!! forward to all!` (`PVI=35`) BE/FE parity, `POST /api/v1/analyze` `is_benign_forward` wire field, chart byte-parity, pure-NumPy ROC edge cases, zero TS/Tailwind/Streamlit check, Vite build, `badgeCanvas.js`, and ESBuild `LiveCheckerPage.jsx` dropzone tests.
+- **Static & Packaging Checks:**
+  - `mypy --explicit-package-bases --ignore-missing-imports backend tests tools` → **`Success: no issues found in 40 source files`**.
+  - `ruff check` on all Phase 1 close-out changed files → **`All checks passed!`** *(9 pre-existing `TRY004`/`BLE001` lint findings remain in untouched files `preprocessor.py`, `audio_classifier.py`, and `perceptual_matcher.py`).*
+  - `uv pip check --python .venv/bin/python` → **`Checked 124 packages, All installed packages are compatible`**.
+  - `.env` hygiene: listed in `.gitignore` (lines 20–22: `.env`, `.env.*`, `!.env.example`); `git log --all --stat -- .env` is empty (never committed, never read or printed).
+- **Production Build:** `cd frontend && npm run build` → **`dist/assets/index-Ckt86CPI.js` `229.22 kB` (`gzip 74.23 kB`), CSS `23.35 kB` (`514 ms`)**.
+- **Live Browser Verification (Dec 21 baseline, `http://127.0.0.1:5173` → `127.0.0.1:8000` — NOT re-run in browser after Dec 23 UI updates):**
   - **0 JavaScript console errors**, **0 unexpected network failures** across `/`, `/forensics`, `/explorer`, and `/telemetry`.
   - Verified live green `"Backend Online"` pill, dropzone safety (no click recursion), real `debunk_1.jpg` analysis + `600×300` PNG seal download (`201,762` bytes), real `voice_clone_1.wav` analysis + Web Audio waveform `<canvas>` (`RMS 0.2236`, `Peak 0.352`, `4.00s · 48kHz`, `AASIST-L 198.4 ms`), `GET /api/v1/debunks` corpus search/filter + `"Load in Live Checker"`, corrupt `edge_corrupt.jpg` inline HTTP `400` error card, and all 3 embedded `/figures/*.png` charts (`HTTP 200`).
   - Two minor UI bugs caught during browser testing and fixed immediately: literal `&check;&check;` → `✓✓` in `WhatsAppBubble.jsx`, and clearing stale `analysis` state inside `setSelectedFile` in `App.jsx`. Re-verified cleanly in browser (`Just now ✓✓`, no stale verdict on **Clear File** or HTTP `400`).
