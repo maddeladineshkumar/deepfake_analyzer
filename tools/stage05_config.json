@@ -1,0 +1,114 @@
+{
+  "experiment_name": "stage05_silence_verification",
+  "base_stage0_config": "tools/stage0_pilot_config.json",
+  "expected_stage0_hashes": {
+    "train_files_txt_sha256": "e11273d4b5c0b310f293f7353a091915fbdea44590c99a10a0349810413104f9",
+    "val_files_txt_sha256": "e4daa758721a44f616378429ad27152fdc933d2d8117cf3f9fbcf5cb027575c3",
+    "sha256sums_txt_sha256": "50bdc102f61a70b36ffa4c5475213539f920c2f38bd73a72e0d9c9cd3b2747a2",
+    "source_parquet_sha256": "b4eea1063bbcfa0c1cef1b69a96ad8b787c32f662005562b899cd4b461739619"
+  },
+  "sample_rate": 16000,
+  "fixed_num_samples": 64600,
+  "model": {
+    "arch": "AASIST-L (clovaai/aasist, MIT)",
+    "source": "tools/export_aasist_onnx.py:AASISTLModel",
+    "logit_convention": "index 0 = spoof, index 1 = bonafide"
+  },
+  "data": {
+    "hf_repo": "Bisher/ASVspoof_2019_LA",
+    "hf_split_file": "data/train-00000-of-00001.parquet",
+    "data_dir": "runs/pilot_data",
+    "eval_manifest": "eval_data/MANIFEST.json",
+    "codec_cache_dir": "runs/codec_cache"
+  },
+  "training": {
+    "batch_size": 32,
+    "eval_batch_size": 64,
+    "learning_rate": 0.0001,
+    "weight_decay": 0.0001,
+    "scheduler": "cosine",
+    "min_lr": 0.000005,
+    "class_weights": [1.0, 1.0],
+    "grad_clip_norm": 5.0,
+    "num_workers": "auto",
+    "persistent_workers": true,
+    "cache_waveforms_in_ram": true,
+    "use_amp_default": false,
+    "cudnn_benchmark": false,
+    "amp_verify_loss_tol": 0.05,
+    "amp_verify_eer_tol": 0.015
+  },
+  "augmentations": {
+    "silence": {
+      "trim_prob": 0.7,
+      "trim_db_range": [-45.0, -30.0],
+      "pad_prob": 0.7,
+      "lead_pad_s_range": [0.0, 1.5],
+      "trail_pad_s_range": [0.0, 1.5],
+      "active_crop_prob": 0.5,
+      "crop_duration_s_range": [1.5, 4.0375]
+    },
+    "channel_and_acoustic": {
+      "gain_prob": 0.7,
+      "target_rms_range": [0.02, 0.15],
+      "noise_prob": 0.5,
+      "snr_db_range": [5.0, 25.0],
+      "sr_roundtrip_prob": 0.5,
+      "sr_candidates": [8000, 16000, 22050, 44100, 48000],
+      "codec_prob": 0.4,
+      "codec_candidates": [
+        {"name": "opus_12k", "codec": "libopus", "bitrate": "12k", "ext": ".ogg", "ar": 16000, "optional": false},
+        {"name": "opus_16k", "codec": "libopus", "bitrate": "16k", "ext": ".ogg", "ar": 16000, "optional": false},
+        {"name": "opus_24k", "codec": "libopus", "bitrate": "24k", "ext": ".ogg", "ar": 16000, "optional": false},
+        {"name": "opus_32k", "codec": "libopus", "bitrate": "32k", "ext": ".ogg", "ar": 16000, "optional": false},
+        {"name": "mp3_32k", "codec": "libmp3lame", "bitrate": "32k", "ext": ".mp3", "ar": 16000, "optional": false},
+        {"name": "mp3_64k", "codec": "libmp3lame", "bitrate": "64k", "ext": ".mp3", "ar": 16000, "optional": false},
+        {"name": "amr_nb_12k2", "codec": "libopencore_amrnb", "bitrate": "12.2k", "ext": ".amr", "ar": 8000, "optional": true}
+      ],
+      "codec_cache_note": "Offline codec cache encodes the raw 16 kHz training clip once and decodes back to 16 kHz mono float32; during full_aug training it replaces the per-sample inline ffmpeg call (eliminating ~123 s/epoch overhead on T4). Note ordering difference vs Stage 0: codec round-trip is applied to the source clip before trim/crop/pad/gain/noise rather than after."
+    }
+  },
+  "selection_protocol": {
+    "rule_id": "min_val_union_eer",
+    "description": "Strictly using the existing 500+500 speaker-disjoint ASVspoof 2019 LA validation split (NEVER touching eval_data/), construct val_union = clean (1000) + trim(-30 dB, min_keep=1.0s) (1000) + seeded jittered-center 1.5 s crop (1000) = 3000 items. Select (1) best epoch during training, (2) chunk pooling mode among [max, weighted_mean, top2_mean], and (3) decision threshold (val_union EER threshold) solely by minimizing EER on val_union. Ties break in order: lower val_union EER, higher val_union AUROC, preference [weighted_mean, top2_mean, max].",
+    "val_union_variants": {
+      "clean": true,
+      "trim_db": -30.0,
+      "trim_min_keep_s": 1.0,
+      "crop_duration_s": 1.5,
+      "crop_jitter_s": 0.25,
+      "crop_seed": 202605
+    },
+    "epoch_checkpoint_metric": "val_union_eer_weighted_mean (or min across pooling modes at eval; checkpoint saves best val_union EER across pooling modes per epoch)"
+  },
+  "evaluation": {
+    "bootstrap_iters": 5000,
+    "auroc_bootstrap_iters": 2000,
+    "eer_bootstrap_iters": 1000,
+    "wilson_z": 1.959963984540054,
+    "gate_direction": "one_sided",
+    "acceptance_gate_max_delta_fpr": 0.05,
+    "gate_formula": "PASS iff FPR(perturbed) - FPR(clean) <= 0.05; UCB gate PASS iff upper 95% paired-bootstrap CI bound of (FPR(perturbed) - FPR(clean)) <= 0.05",
+    "chunk_pooling_modes": ["max", "weighted_mean", "top2_mean"],
+    "fixed_fpr_targets": [0.05, 0.10],
+    "eval40_attacks": ["A08", "A09", "A10", "A11", "A12", "A13", "A14", "A15", "A16", "A17", "A18"],
+    "indic_languages": ["hi", "ta", "te"]
+  },
+  "decision_rule_stage1": {
+    "require_silence_gate_pass_all_seeds_recipe_b": true,
+    "require_eval40_auroc_mean_ge": 0.90,
+    "report_only_not_required": ["modern_ood_auroc", "modern_ood_fake_tpr", "indic_bonafide_fpr"]
+  },
+  "experiment_queue": [
+    {"id": "a_baseline_s42_e25",    "recipe": "a_baseline",    "mode": "baseline",    "seed": 42, "epochs": 25, "priority": "A"},
+    {"id": "b_silence_aug_s42_e25", "recipe": "b_silence_aug", "mode": "silence_aug", "seed": 42, "epochs": 25, "priority": "A"},
+    {"id": "a_baseline_s43_e25",    "recipe": "a_baseline",    "mode": "baseline",    "seed": 43, "epochs": 25, "priority": "A"},
+    {"id": "b_silence_aug_s43_e25", "recipe": "b_silence_aug", "mode": "silence_aug", "seed": 43, "epochs": 25, "priority": "A"},
+    {"id": "a_baseline_s44_e25",    "recipe": "a_baseline",    "mode": "baseline",    "seed": 44, "epochs": 25, "priority": "A"},
+    {"id": "b_silence_aug_s44_e25", "recipe": "b_silence_aug", "mode": "silence_aug", "seed": 44, "epochs": 25, "priority": "A"},
+    {"id": "b_silence_aug_s42_e50", "recipe": "b_silence_aug", "mode": "silence_aug", "seed": 42, "epochs": 50, "priority": "B"},
+    {"id": "c_full_aug_s42_e50",    "recipe": "c_full_aug",    "mode": "full_aug",    "seed": 42, "epochs": 50, "priority": "C"},
+    {"id": "c_full_aug_s43_e50",    "recipe": "c_full_aug",    "mode": "full_aug",    "seed": 43, "epochs": 50, "priority": "D"},
+    {"id": "c_full_aug_s44_e50",    "recipe": "c_full_aug",    "mode": "full_aug",    "seed": 44, "epochs": 50, "priority": "D"}
+  ]
+}
