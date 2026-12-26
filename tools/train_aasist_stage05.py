@@ -327,6 +327,17 @@ def augment_waveform_fast(
     return np.ascontiguousarray(out, dtype=np.float32)
 
 
+AUGMENTATION_PROTOCOL = "shared_epoch_v1"
+
+
+def check_augmentation_protocol(record: dict[str, Any], path: Path) -> None:
+    if record.get("augmentation_protocol") != AUGMENTATION_PROTOCOL:
+        raise ValueError(
+            f"Incompatible augmentation protocol in {path}. Use a fresh --output-dir "
+            "to keep legacy Stage 0.5 runs separate."
+        )
+
+
 class FastPilotDataset(Dataset):
     def __init__(
         self,
@@ -348,10 +359,12 @@ class FastPilotDataset(Dataset):
         self.codec_cache_dir = codec_cache_dir
         self.available_codecs = available_codecs or []
         self.disable_codec_aug = disable_codec_aug
-        self.epoch = 0
+        # Persistent workers retain their own dataset copies. Share the epoch
+        # and update it only between fully consumed DataLoader iterations.
+        self._epoch = torch.zeros((), dtype=torch.int64).share_memory_()
 
     def set_epoch(self, epoch: int) -> None:
-        self.epoch = epoch
+        self._epoch.fill_(epoch)
 
     def __len__(self) -> int:
         return len(self.records)
@@ -363,7 +376,8 @@ class FastPilotDataset(Dataset):
             wav = self.wav_cache[rel_p]
         else:
             wav = load_mono_16k(REPO_ROOT / rel_p)
-        rng = np.random.default_rng(self.base_seed + self.epoch * 1_000_003 + idx * 7919)
+        epoch = int(self._epoch.item())
+        rng = np.random.default_rng(self.base_seed + epoch * 1_000_003 + idx * 7919)
         x = augment_waveform_fast(
             wav,
             self.mode,
@@ -761,7 +775,8 @@ def train_single_job(
     elapsed_prior = 0.0
 
     if last_path.is_file():
-        ckpt = torch.load(str(last_path), map_location=device, weights_only=False)
+        ckpt = torch.load(str(last_path), map_location=device, weights_only=True)
+        check_augmentation_protocol(ckpt, last_path)
         model.load_state_dict(ckpt["model_state_dict"])
         optimizer.load_state_dict(ckpt["optimizer_state_dict"])
         scheduler.load_state_dict(ckpt["scheduler_state_dict"])
@@ -849,6 +864,7 @@ def train_single_job(
             best_epoch = ep
             best_pool = sel_pm
             torch.save({
+                "augmentation_protocol": AUGMENTATION_PROTOCOL,
                 "model_state_dict": model.state_dict(),
                 "epoch": ep,
                 "val_union_eer": sel_eer,
@@ -865,6 +881,7 @@ def train_single_job(
         elapsed_now = elapsed_prior + (time.perf_counter() - t_run0)
         tmp_last = last_path.with_suffix(".tmp.pt")
         torch.save({
+            "augmentation_protocol": AUGMENTATION_PROTOCOL,
             "model_state_dict": model.state_dict(),
             "optimizer_state_dict": optimizer.state_dict(),
             "scheduler_state_dict": scheduler.state_dict(),
@@ -898,6 +915,7 @@ def train_single_job(
 
     res = {
         "completed": True,
+        "augmentation_protocol": AUGMENTATION_PROTOCOL,
         "run_id": run_id,
         "recipe": recipe,
         "mode": mode,
@@ -1152,6 +1170,11 @@ def main() -> int:
     if args.verify_amp:
         run_verify_amp(cfg, train_records, val_records, device, args.output_dir, num_workers=num_workers)
         return 0
+
+    # The parallel queue skips existing summaries, and the merger includes
+    # extra jobs. Validate the entire output directory before either happens.
+    for summary in args.output_dir.glob("*/summary.json"):
+        check_augmentation_protocol(json.loads(summary.read_text()), summary)
 
     prio_set = {p.strip().upper() for p in args.priorities.split(",") if p.strip()}
     jobs = [
