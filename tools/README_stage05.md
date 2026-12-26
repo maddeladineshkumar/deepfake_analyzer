@@ -2,6 +2,8 @@
 
 Verifies whether symmetric silence augmentation fixes AASIST-L's leading-silence shortcut across multiple seeds, longer training schedules, and a corrected evaluation protocol — **without** modifying `backend/app/`, thresholds, or the deployed model (`backend/app/models/aasist_l_int8.onnx`).
 
+[Eight-run results and audit](../docs/stage05/RESULTS.md) · [Kaggle rerun and research plan](../docs/stage05/RESEARCH_PLAN.md) · [Security criteria](../docs/stage05/SECURITY.md)
+
 ## Rerunning after the worker fix
 
 The archived run at `0f3f7a5` predates the `shared_epoch_v1` augmentation protocol. Persistent workers now see the current epoch. Use a clean Kaggle session with **no old Stage 0.5 inputs** or a fresh `--output-dir`. Rebuild the pilot and repeat the AMP check. Legacy summaries and resume checkpoints are rejected by the new trainer. Use the original revision in a separate checkout only for historical replication with trusted inputs.
