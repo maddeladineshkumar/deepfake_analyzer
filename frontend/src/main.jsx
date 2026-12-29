@@ -6,13 +6,14 @@ import "./styles/liveChecker.css";
 import "./styles/forensicLab.css";
 import "./styles/cheapfakeExplorer.css";
 import "./styles/telemetryGuide.css";
+import "./styles/studio.css";
+import "./styles/chapters.css";
 
 const rootEl = document.getElementById("root");
 if (rootEl) {
   createRoot(rootEl).render(
     <React.StrictMode>
       <App />
-    </React.StrictMode>
+    </React.StrictMode>,
   );
 }
-import "./styles/studio.css";

@@ -1,3 +1,12 @@
+import { Chapter, Switcher } from "../components/Chapter";
+import { Link } from "react-router-dom";
+import {
+  ClipboardCheck,
+  MessageCircle,
+  Send,
+  Download,
+  Copy,
+} from "lucide-react";
 import {
   Languages,
   ChevronDown,
@@ -28,28 +37,24 @@ const VERDICT_META = {
     label: "Verified Authentic",
     description:
       "No recycled debunk match or strong AI manipulation signals detected.",
-    icon: "✅",
     className: "verdict-authentic",
   },
   SYNTHETIC_DEEPFAKE: {
     label: "Synthetic Deepfake",
     description:
       "Strong acoustic artifacts indicate likely AI-generated or cloned voice.",
-    icon: "🚨",
     className: "verdict-synthetic",
   },
   MISLEADING_OUT_OF_CONTEXT: {
     label: "Misleading / Out-of-Context",
     description:
       "Matches a previously debunked item or conflicts with the accompanying claim.",
-    icon: "⚠️",
     className: "verdict-misleading",
   },
   UNVERIFIED_RUMOR: {
     label: "Unverified Rumor",
     description:
       "Contains urgency or panic forwarding cues without verified corroboration.",
-    icon: "ℹ️",
     className: "verdict-rumor",
   },
 };
@@ -58,7 +63,6 @@ const BENIGN_FORWARD_META = {
   label: "Unverified Forward",
   description:
     "Marked as forwarded, with no panic keywords, debunk match, synthetic voice, or context mismatch detected. Check the original source before sharing.",
-  icon: "🔎",
   className: "verdict-benign-forward",
 };
 
@@ -261,16 +265,163 @@ export default function LiveCheckerPage() {
   const bullets = verdict?.explanation_bullets_regional?.slice(0, 3) || [];
 
   const samples = useRef(null);
-  const report = useRef(null);
-  React.useEffect(() => {
-    if (analysis) report.current?.scrollIntoView({ block: "start" });
+  const [view, setView] = useState(0);
+  React.useLayoutEffect(() => {
+    window.scrollTo(0, 0);
+    setView(0);
   }, [analysis]);
   function reset() {
+    setCopyFeedback("");
+    setBadgeFeedback("");
     setSelectedFile(null);
     setCaption("");
     setIsForwarded(false);
     window.scrollTo(0, 0);
   }
+  const preview = (
+    <WhatsAppBubble
+      previewUrl={previewUrl}
+      mediaMeta={mediaMeta}
+      caption={caption}
+      isForwarded={isForwarded}
+      verdictCategory={verdict?.verdict_category}
+    />
+  );
+  if (analysis)
+    return (
+      <Chapter title="Analysis" accent="report" filename={mediaMeta?.name}>
+        <div className="report-nav">
+          <Switcher
+            items={[
+              ["Summary", ClipboardCheck],
+              ["Forward", MessageCircle],
+              ["Share", Send],
+            ]}
+            value={view}
+            onChange={setView}
+          />
+          <button className="btn-ghost" onClick={reset}>
+            Start over
+          </button>
+        </div>
+        <div className="study results" key={view}>
+          {isDemoMode && (
+            <p className="file-line demo-label">{demoSourceLabel}</p>
+          )}
+          {view === 0 && (
+            <>
+              <div className={"finding " + verdictMeta.className}>
+                <div>
+                  <span className="risk">{displayRisk} risk</span>
+                  <h2>{verdictMeta.label}</h2>
+                  <p className="regional-text">{verdict.headline_regional}</p>
+                  <p>{verdictMeta.description}</p>
+                  {verdict.debunk_source_url && !isDemoMode && (
+                    <a
+                      href={verdict.debunk_source_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Open fact-check source ↗
+                    </a>
+                  )}
+                </div>
+                <ScoreGauge
+                  title="Authenticity"
+                  score={verdict.authenticity_score}
+                  variant="auth"
+                />
+              </div>
+              <div className="gauges-grid">
+                <ScoreGauge
+                  title="Veracity confidence"
+                  score={analysis.vcs_score}
+                  subtitle="Higher scores indicate greater credibility."
+                  variant="vcs"
+                />
+                <ScoreGauge
+                  title="Panic virality"
+                  score={analysis.pvi_score}
+                  subtitle="Urgency and forwarding cues in the message."
+                  variant="pvi"
+                />
+              </div>
+
+              <div className="card">
+                <h4 className="section-title">What led to this result?</h4>
+                <ul className="explanation-list regional-text">
+                  {bullets.map((bullet, idx) => (
+                    <li key={idx} className="explanation-item">
+                      <span className="bullet-index">{idx + 1}</span>
+                      <span>{bullet}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="actions">
+                <Link className="btn-primary" to="/forensics">
+                  Open Forensic Lab <ArrowUpRight size={16} />
+                </Link>
+                <button
+                  className="btn-ghost"
+                  onClick={() => {
+                    setView(2);
+                    window.scrollTo({
+                      top: 0,
+                      behavior: matchMedia("(prefers-reduced-motion: reduce)")
+                        .matches
+                        ? "instant"
+                        : "smooth",
+                    });
+                  }}
+                >
+                  Prepare a reply <Send size={15} />
+                </button>
+              </div>
+              <p className="file-line">
+                Request {analysis.request_id} ·{" "}
+                {Number(analysis.latency_ms).toFixed(1)} ms
+              </p>
+            </>
+          )}
+          {view === 1 && (
+            <>
+              {preview}
+              {selectedFile && (
+                <button className="btn-ghost" onClick={() => setAnalysis(null)}>
+                  Edit and analyze again
+                </button>
+              )}
+            </>
+          )}
+          {view === 2 && (
+            <article className="reply">
+              <h2>WhatsApp reply</h2>
+              <p>
+                {isDemoMode
+                  ? "This example uses sample data. Avoid sharing it as a live fact-check."
+                  : "Review the message and verify the source before sharing."}
+              </p>
+              <pre className="share-preview regional-text">
+                {verdict.whatsapp_shareable_text}
+              </pre>
+              <div className="actions">
+                <button className="btn-primary" onClick={handleCopyReply}>
+                  <Copy size={16} />
+                  Copy reply
+                </button>
+                <button className="btn-ghost" onClick={handleDownloadBadge}>
+                  <Download size={16} />
+                  Download PNG seal
+                </button>
+              </div>
+              <p role="status">{copyFeedback || badgeFeedback}</p>
+            </article>
+          )}
+        </div>
+      </Chapter>
+    );
   return (
     <section className="studio">
       <div className="landscape">
@@ -452,7 +603,6 @@ export default function LiveCheckerPage() {
                 onClick={() => {
                   samples.current.close();
                   loadDemoSample(key);
-                  report.current?.scrollIntoView();
                 }}
               >
                 <span>
@@ -468,141 +618,15 @@ export default function LiveCheckerPage() {
           })}
         </div>
       </dialog>
-      {(analysis || selectedFile) && (
-        <div className="report" ref={report}>
+      {selectedFile && (
+        <div className="report">
           <div className="bench-title">
-            <h2>{analysis ? "Analysis report" : "Forward preview"}</h2>
+            <h2>Forward preview</h2>
             <button className="btn-ghost" disabled={loading} onClick={reset}>
               Start over
             </button>
           </div>
-          <div className="report-grid">
-            <WhatsAppBubble
-              previewUrl={previewUrl}
-              mediaMeta={mediaMeta}
-              caption={caption}
-              isForwarded={isForwarded}
-              verdictCategory={verdict?.verdict_category}
-            />
-            {analysis && (
-              <div className="results-stack">
-                {isDemoMode && (
-                  <div className="demo-notice" role="note">
-                    {demoSourceLabel}. This sample report uses precomputed
-                    results.
-                  </div>
-                )}
-
-                <div className={`verdict-banner ${verdictMeta.className}`}>
-                  <div className="verdict-top-row">
-                    <span className="verdict-icon" aria-hidden="true">
-                      {verdictMeta.icon}
-                    </span>
-                    <div className="verdict-heading-group">
-                      <div className="verdict-kicker">
-                        {benignForward
-                          ? "UNVERIFIED FORWARD"
-                          : verdict.verdict_category}{" "}
-                        &middot; Risk: {displayRisk}
-                      </div>
-                      <h3 className="verdict-headline regional-text">
-                        {verdict.headline_regional}
-                      </h3>
-                    </div>
-                    <div className="auth-score-pill">
-                      <span className="auth-score-num">
-                        {verdict.authenticity_score}
-                      </span>
-                      <span className="auth-score-sub">Auth / 100</span>
-                    </div>
-                  </div>
-                  <p className="verdict-desc">{verdictMeta.description}</p>
-                  <div className="verdict-meta-strip">
-                    <span>
-                      Request: <code>{analysis.request_id}</code>
-                    </span>
-                    <span>
-                      Latency:{" "}
-                      <strong>
-                        {Number(analysis.latency_ms).toFixed(1)} ms
-                      </strong>
-                    </span>
-                    {verdict.debunk_source_url && (
-                      <a
-                        href={verdict.debunk_source_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="verdict-source-link"
-                      >
-                        Open Fact-Check Source &#8599;
-                      </a>
-                    )}
-                  </div>
-                </div>
-
-                <div className="gauges-grid">
-                  <ScoreGauge
-                    title="VCS Score"
-                    score={analysis.vcs_score}
-                    subtitle="Veracity Confidence Score (higher = more credible)"
-                    variant="vcs"
-                  />
-                  <ScoreGauge
-                    title="PVI Score"
-                    score={analysis.pvi_score}
-                    subtitle="Panic Virality Index (urgency & forward cues)"
-                    variant="pvi"
-                  />
-                </div>
-
-                <div className="card">
-                  <h4 className="section-title">
-                    Why this verdict? (Regional Explanation)
-                  </h4>
-                  <ul className="explanation-list regional-text">
-                    {bullets.map((bullet, idx) => (
-                      <li key={idx} className="explanation-item">
-                        <span className="bullet-index">{idx + 1}</span>
-                        <span>{bullet}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                <div className="card share-card">
-                  <div className="share-header">
-                    <h4 className="section-title">
-                      Shareable WhatsApp Fact-Check Reply
-                    </h4>
-                    <div className="share-actions">
-                      <button
-                        type="button"
-                        className="btn-primary btn-compact"
-                        onClick={handleCopyReply}
-                      >
-                        Copy WhatsApp Reply
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-secondary btn-compact"
-                        onClick={handleDownloadBadge}
-                      >
-                        Download 600&times;300 PNG Seal
-                      </button>
-                    </div>
-                  </div>
-                  {(copyFeedback || badgeFeedback) && (
-                    <div className="action-feedback" role="status">
-                      {copyFeedback || badgeFeedback}
-                    </div>
-                  )}
-                  <pre className="share-preview regional-text">
-                    {verdict.whatsapp_shareable_text}
-                  </pre>
-                </div>
-              </div>
-            )}
-          </div>
+          {preview}
         </div>
       )}
     </section>

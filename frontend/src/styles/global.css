@@ -80,35 +80,6 @@ code {
 }
 
 /* Shared cards, buttons, typography */
-.page-container {
-  display: flex;
-  flex-direction: column;
-  gap: 1.25rem;
-}
-
-.page-header {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: flex-end;
-  gap: 0.9rem;
-}
-
-.page-title {
-  margin: 0;
-  font-size: 1.6rem;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-  color: var(--text);
-}
-
-.page-lead {
-  margin: 0.25rem 0 0;
-  color: var(--text-muted);
-  max-width: 68ch;
-  font-size: 0.95rem;
-}
-
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -137,26 +108,6 @@ code {
   margin: 0.2rem 0 0;
   color: var(--text-muted);
   font-size: 0.86rem;
-}
-
-.demo-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.45rem;
-}
-
-.demo-notice {
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
-  color: #1e3a8a;
-  border-radius: var(--radius-sm);
-  padding: 0.65rem 0.9rem;
-  font-size: 0.86rem;
-}
-
-.demo-notice a {
-  color: #1d4ed8;
-  font-weight: 700;
 }
 
 .btn-primary,

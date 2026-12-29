@@ -1,5 +1,5 @@
 import React, { useRef, useState } from "react";
-import { NavLink } from "react-router-dom";
+import { NavLink, useLocation } from "react-router-dom";
 import { Settings2, X, RefreshCw } from "lucide-react";
 import { useAnalysis } from "../App.jsx";
 
@@ -105,10 +105,13 @@ function Profile({ user, setUser, close }) {
           ))}
         </div>
       </div>
-      <h2>{user || (profile ? "Welcome back" : "Create a local profile")}</h2>
+      <h2>{user || (profile ? "Welcome back" : "Make it yours")}</h2>
       <p>
-        This browser remembers your name and preferred report language. Use a
-        passkey to reopen your profile. Media and reports aren’t saved to it.
+        {user
+          ? "Save your preferred report language in this browser."
+          : profile
+            ? "Use your passkey to open the profile saved in this browser."
+            : "Create a local profile with a passkey to remember your name and report language in this browser."}
       </p>
       {!user && !profile && (
         <input
@@ -119,6 +122,7 @@ function Profile({ user, setUser, close }) {
           maxLength={32}
         />
       )}
+      <small>Media and reports stay out of your profile.</small>
       {error && <p role="alert">{error}</p>}
       <button disabled={busy} className="btn-primary">
         {user
@@ -155,6 +159,10 @@ function Profile({ user, setUser, close }) {
 export default function Navbar() {
   const { apiBaseUrl, setApiBaseUrl, healthStatus, refreshHealth } =
     useAnalysis();
+  const { pathname } = useLocation();
+  React.useLayoutEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
   const [user, setUser] = useState("");
   const [settings, setSettings] = useState(false);
   const dialog = useRef(null);
@@ -192,6 +200,7 @@ export default function Navbar() {
         </div>
       </div>
       <dialog
+        className={settings ? "connection" : "profile"}
         ref={dialog}
         aria-label={settings ? "Connection settings" : "Local profile"}
       >

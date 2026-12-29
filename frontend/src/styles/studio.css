@@ -383,8 +383,7 @@ dialog h2 {
   font-weight: 400;
 }
 .inputs textarea,
-dialog input,
-.search-input {
+dialog input {
   display: block;
   width: 100%;
   padding: 13px 14px;
@@ -395,8 +394,7 @@ dialog input,
   resize: vertical;
   min-height: 78px;
 }
-.inputs textarea::placeholder,
-.search-input::placeholder {
+.inputs textarea::placeholder {
   color: #747e76;
 }
 .inputs .forward {
@@ -508,47 +506,19 @@ dialog button:not(.close) {
   font-weight: 400;
   color: var(--text-muted);
 }
-.report,
-.page-container {
+.report {
   width: min(90%, 1170px);
   margin: 44px auto 64px;
   overflow-wrap: anywhere;
 }
-.report-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-  align-items: start;
-  gap: 25px;
-}
 .panel-header-row {
   flex-wrap: wrap;
-}
-.page-title {
-  font: 400 clamp(40px, 4.4vw, 68px)/1.1 var(--serif);
-  letter-spacing: -0.03em;
-}
-.page-lead {
-  margin-top: 12px;
-  line-height: 1.6;
-}
-.search-input {
-  width: 280px;
-  min-height: 0;
-  font-size: 14px;
 }
 .card {
   border-radius: 20px;
 }
 .guard-badge {
   white-space: normal;
-}
-.demo-notice {
-  background: #e6eede;
-  border-color: #cedbc4;
-  color: #213d28;
-}
-.demo-notice a {
-  color: #1f5734;
 }
 .emblem {
   height: 86px;
@@ -625,9 +595,6 @@ dialog h2 {
   }
   .bench-title h2 {
     font-size: 30px;
-  }
-  .report-grid {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (min-width: 761px) and (max-width: 1100px) {
