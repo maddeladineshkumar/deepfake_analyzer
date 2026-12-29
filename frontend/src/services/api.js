@@ -115,6 +115,15 @@ export async function fetchDebunks(baseUrl = DEFAULT_API_BASE) {
       signal: controller.signal,
     });
     clearTimeout(timeoutId);
+    if (response.status >= 500) {
+      return {
+        ok: false,
+        status: response.status,
+        offline: true,
+        message: "Corpus unavailable (HTTP "+response.status+"). Showing demo entries.",
+        data: getDemoDebunksPayload(),
+      };
+    }
     if (!response.ok) {
       const payload = await parseErrorPayload(response);
       return {
