@@ -268,7 +268,7 @@ export default function ForensicLabPage() {
       {isDemoMode && (
         <div className="demo-notice">
           Showing deterministic demo telemetry. Upload a raw audio, image, or video file
-          in <Link to="/">Live Checker</Link> to inspect client-side Web Audio waveforms
+          in <Link to="/">Analyzer</Link> to inspect client-side Web Audio waveforms
           and extracted video frames.
         </div>
       )}
@@ -303,7 +303,7 @@ export default function ForensicLabPage() {
                   {audioDecodeNote ||
                     (selectedFile
                       ? "Upload an audio note (.wav, .ogg, .mp3) or video with audio to render its live waveform."
-                      : "No raw audio File is loaded in memory — upload a file on Live Checker for a real client-side waveform trace.")}
+                      : "No raw audio File is loaded in memory — upload a file on Analyzer for a real client-side waveform trace.")}
                 </p>
               </div>
             )}
@@ -440,7 +440,7 @@ export default function ForensicLabPage() {
                 <p>
                   {mediaMeta?.kind === "audio"
                     ? "Audio-only upload selected — visual provenance applies to image and video forwards."
-                    : "No raw image or video preview loaded. Upload visual media in Live Checker to inspect keyframes."}
+                    : "No raw image or video preview loaded. Upload visual media in Analyzer to inspect keyframes."}
                 </p>
               </div>
             )}

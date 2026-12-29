@@ -14,7 +14,7 @@
 .waveform-box {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: #f8fafc;
+  background: var(--surface-alt);
   overflow: hidden;
 }
 
@@ -99,11 +99,11 @@
 }
 
 .spoof-text {
-  color: #991b1b;
+  color: #ff8996;
 }
 
 .bonafide-text {
-  color: #166534;
+  color: #5fe0be;
 }
 
 .split-bar {
@@ -135,7 +135,7 @@
 .visual-preview-area {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: #f8fafc;
+  background: var(--surface-alt);
   padding: 0.75rem;
 }
 
@@ -167,7 +167,7 @@
 
 .frame-card {
   margin: 0;
-  background: #ffffff;
+  background: var(--surface-alt);
   border: 1px solid var(--border);
   border-radius: 8px;
   overflow: hidden;

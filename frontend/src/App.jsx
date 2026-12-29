@@ -213,23 +213,6 @@ export default function App() {
       <BrowserRouter>
         <div className="app-shell">
           <Navbar />
-          {healthStatus.state === "offline" && (
-            <div className="offline-banner" role="status">
-              <span className="offline-dot" aria-hidden="true" />
-              <span>
-                Backend API is currently unreachable at{" "}
-                <code>{apiBaseUrl || "proxy (/api, /health -> localhost:8000)"}</code>.
-                You can start the FastAPI server or load a deterministic demo sample on any page.
-              </span>
-              <button
-                type="button"
-                className="btn-link-light"
-                onClick={() => refreshHealth()}
-              >
-                Retry Health Check
-              </button>
-            </div>
-          )}
           <main className="app-main">
             <Routes>
               <Route path="/" element={<LiveCheckerPage />} />
@@ -239,14 +222,6 @@ export default function App() {
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </main>
-          <footer className="app-footer">
-            <span>
-              WhatsApp Panic Shield &middot; CPU-First Multimodal Misinformation Defense
-            </span>
-            <span>
-              Zero-persistent-disk design &middot; Multilingual: EN / HI / TE / TA
-            </span>
-          </footer>
         </div>
       </BrowserRouter>
     </AnalysisContext.Provider>

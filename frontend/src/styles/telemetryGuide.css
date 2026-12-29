@@ -46,7 +46,7 @@
 }
 
 .stat-box {
-  background: #f8fafc;
+  background: var(--surface-alt);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 0.85rem 1rem;
@@ -56,8 +56,8 @@
 }
 
 .stat-box-warn {
-  background: #fffbeb;
-  border-color: #fcd34d;
+  background: #2e241b;
+  border-color: #855e36;
 }
 
 .stat-label {
@@ -75,7 +75,7 @@
 
 .stat-sub {
   font-size: 0.78rem;
-  color: #92400e;
+  color: #ffd499;
 }
 
 /* Charts grid */

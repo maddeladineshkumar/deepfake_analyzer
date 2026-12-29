@@ -16,7 +16,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   overflow: hidden;
-  background: #f8fafc;
+  background: var(--surface-alt);
 }
 
 .comparator-img {
@@ -141,7 +141,7 @@
 
 .no-panic-label {
   font-size: 0.8rem;
-  color: #166534;
+  color: #5fe0be;
   font-weight: 600;
 }
 

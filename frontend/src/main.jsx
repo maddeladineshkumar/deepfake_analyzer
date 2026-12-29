@@ -15,3 +15,4 @@ if (rootEl) {
     </React.StrictMode>
   );
 }
+import "./styles/studio.css";

@@ -1,33 +1,57 @@
+import {
+  ScanLine,
+  Languages,
+  ChevronDown,
+  FileCheck2,
+  CloudUpload,
+  Image as ImageIcon,
+  Video,
+  AudioLines,
+  X,
+  MessageSquareText,
+  Forward,
+  ArrowRight,
+  ShieldCheck,
+  ArrowUpRight,
+} from "lucide-react";
+import ScanScene from "../components/ScanScene.jsx";
 import React, { useRef, useState } from "react";
 import { useAnalysis } from "../App.jsx";
 import WhatsAppBubble from "../components/WhatsAppBubble.jsx";
 import { DEMO_SAMPLES, analyzeMedia } from "../services/api.js";
-import { downloadVerificationBadge, isBenignForwardOnly } from "../utils/badgeCanvas.js";
+import {
+  downloadVerificationBadge,
+  isBenignForwardOnly,
+} from "../utils/badgeCanvas.js";
 
 const ACCEPTED_EXTENSIONS = ".mp4,.wav,.ogg,.mp3,.jpg,.jpeg,.png,.webp";
 
 const VERDICT_META = {
   VERIFIED_AUTHENTIC: {
     label: "Verified Authentic",
-    description: "No recycled debunk match or strong AI manipulation signals detected.",
+    description:
+      "No recycled debunk match or strong AI manipulation signals detected.",
     icon: "✅",
     className: "verdict-authentic",
   },
   SYNTHETIC_DEEPFAKE: {
     label: "Synthetic Deepfake",
-    description: "Strong acoustic artifacts indicate likely AI-generated or cloned voice.",
+    description:
+      "Strong acoustic artifacts indicate likely AI-generated or cloned voice.",
     icon: "🚨",
     className: "verdict-synthetic",
   },
   MISLEADING_OUT_OF_CONTEXT: {
     label: "Misleading / Out-of-Context",
-    description: "Matches a previously debunked item or conflicts with the accompanying claim.",
+    description:
+      "Matches a previously debunked item or conflicts with the accompanying claim.",
     icon: "⚠️",
     className: "verdict-misleading",
   },
   UNVERIFIED_RUMOR: {
     label: "Unverified Rumor",
-    description: "Contains urgency or panic forwarding cues without verified corroboration.",
+    description:
+      "Contains urgency or panic forwarding cues without verified corroboration.",
     icon: "ℹ️",
     className: "verdict-rumor",
   },
@@ -52,7 +76,12 @@ function ScoreGauge({ title, score, subtitle, variant }) {
   return (
     <div className="gauge-card">
       <div className="gauge-svg-wrap">
-        <svg viewBox="0 0 110 110" className="gauge-svg" role="img" aria-label={`${title}: ${numeric.toFixed(1)} out of 100`}>
+        <svg
+          viewBox="0 0 110 110"
+          className="gauge-svg"
+          role="img"
+          aria-label={`${title}: ${numeric.toFixed(1)} out of 100`}
+        >
           <circle cx="55" cy="55" r={radius} className="gauge-track" />
           <circle
             cx="55"
@@ -97,7 +126,9 @@ function copyTextFallback(text) {
 export default function LiveCheckerPage() {
   const {
     apiBaseUrl,
+    healthStatus,
     targetLanguage,
+    setTargetLanguage,
     selectedFile,
     setSelectedFile,
     previewUrl,
@@ -126,7 +157,26 @@ export default function LiveCheckerPage() {
 
   function handleFileSelection(fileList) {
     if (!fileList || fileList.length === 0) return;
-    setSelectedFile(fileList[0]);
+    if (loading) return;
+    const file = fileList[0];
+    if (
+      file.size > 50 * 1024 * 1024 ||
+      !ACCEPTED_EXTENSIONS.split(",").some((ext) =>
+        file.name.toLowerCase().endsWith(ext),
+      )
+    ) {
+      setAnalysisError({
+        message:
+          "Choose a file up to 50 MB in one of these formats — " +
+          ACCEPTED_EXTENSIONS.split(",").join(", "),
+      });
+      return;
+    }
+    if (isDemoMode && analysis) {
+      setCaption("");
+      setIsForwarded(false);
+    }
+    setSelectedFile(file);
   }
 
   function handleDrop(event) {
@@ -145,11 +195,13 @@ export default function LiveCheckerPage() {
       setAnalysisError({
         status: 400,
         error: "MissingFile",
-        message: "Please drop or choose a media file (.mp4, .wav, .ogg, .mp3, .jpg, .png, .webp) first.",
+        message:
+          "Please drop or choose a media file (.mp4, .wav, .ogg, .mp3, .jpg, .png, .webp) first.",
       });
       return;
     }
 
+    setAnalysis(null);
     setLoading(true);
     const result = await analyzeMedia({
       baseUrl: apiBaseUrl,
@@ -184,7 +236,9 @@ export default function LiveCheckerPage() {
     } else {
       copied = copyTextFallback(text);
     }
-    setCopyFeedback(copied ? "Copied WhatsApp reply!" : "Select and copy the text manually.");
+    setCopyFeedback(
+      copied ? "Copied WhatsApp reply!" : "Select and copy the text manually.",
+    );
     setTimeout(() => setCopyFeedback(""), 2800);
   }
 
@@ -209,293 +263,336 @@ export default function LiveCheckerPage() {
   const displayRisk = benignForward ? "LOW-MEDIUM" : verdict?.risk_level;
   const bullets = verdict?.explanation_bullets_regional?.slice(0, 3) || [];
 
+  const report = useRef(null);
+  React.useEffect(() => {
+    if (analysis) report.current?.scrollIntoView({ block: "start" });
+  }, [analysis]);
+  function reset() {
+    setSelectedFile(null);
+    setCaption("");
+    setIsForwarded(false);
+    window.scrollTo(0, 0);
+  }
   return (
-    <section className="page-container">
-      <div className="page-header">
-        <div>
-          <h2 className="page-title">Live Forward Checker</h2>
-          <p className="page-lead">
-            Upload a WhatsApp image, voice note, or video forward to run recycled-debunk
-            matching, voice anti-spoofing, cross-modal alignment, and panic scoring.
+    <section className="studio">
+      <div className="hero">
+        <ScanScene />
+        <div className="hero-copy">
+          <div className="eyebrow">
+            <span />
+            WhatsApp media forensics
+          </div>
+          <h1>
+            Deepfake <em>Analyzer</em>
+          </h1>
+          <p>
+            Check WhatsApp forwards for AI-generated voices, manipulated media,
+            and misleading context.
           </p>
         </div>
-        <div className="demo-strip">
-          {DEMO_SAMPLES.map((sample) => (
-            <button
-              key={sample.key}
-              type="button"
-              className="btn-secondary btn-compact"
-              onClick={() => loadDemoSample(sample.key)}
-            >
-              {sample.label}
-            </button>
-          ))}
-        </div>
       </div>
-
-      <div className="checker-grid">
-        <div className="checker-left">
-          <form className="card upload-card" onSubmit={handleAnalyzeSubmit}>
-            <div
-              className={`dropzone ${dragActive ? "dropzone-active" : ""}`}
+      <form className="workbench" onSubmit={handleAnalyzeSubmit}>
+        <div className="bench-title">
+          <h2>
+            <ScanLine />
+            Media scanner
+          </h2>
+          <label className="language">
+            <Languages size={17} />
+            <select
+              disabled={loading}
+              aria-label="Report language"
+              value={targetLanguage}
+              onChange={(e) => setTargetLanguage(e.target.value)}
+            >
+              <option value="auto">Auto-detect</option>
+              <option value="en">English</option>
+              <option value="hi">हिन्दी</option>
+              <option value="te">తెలుగు</option>
+              <option value="ta">தமிழ்</option>
+            </select>
+            <ChevronDown size={14} />
+          </label>
+        </div>
+        <div className="workspace">
+          <input
+            hidden
+            type="file"
+            ref={fileInputRef}
+            accept={ACCEPTED_EXTENSIONS}
+            onChange={(e) => {
+              handleFileSelection(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          <div className="upload">
+            <button
+              type="button"
+              disabled={loading}
+              className={"drop" + (dragActive ? " over" : "")}
+              onClick={() => fileInputRef.current.click()}
               onDragOver={(e) => {
                 e.preventDefault();
                 setDragActive(true);
               }}
               onDragLeave={() => setDragActive(false)}
               onDrop={handleDrop}
-              onClick={(e) => {
-                if (e.target === fileInputRef.current) return;
-                fileInputRef.current?.click();
-              }}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  fileInputRef.current?.click();
-                }
-              }}
-              aria-label="Drop media file or click to browse"
             >
+              {selectedFile ? (
+                <>
+                  {mediaMeta.kind === "image" ? (
+                    <img src={previewUrl} alt="" />
+                  ) : (
+                    <FileCheck2 size={40} />
+                  )}
+                  <strong>{selectedFile.name}</strong>
+                  <small>
+                    {(selectedFile.size / 1024).toFixed(1)} KB · Click to
+                    replace
+                  </small>
+                </>
+              ) : (
+                <>
+                  <span className="cloud">
+                    <CloudUpload size={31} />
+                  </span>
+                  <strong>Drag & drop your media here</strong>
+                  <span>
+                    or <b>browse files</b> to upload
+                  </span>
+                  <small>
+                    <ImageIcon /> Image <i />
+                    <AudioLines /> Audio <i />
+                    <Video /> Video <u /> Max 50 MB
+                  </small>
+                </>
+              )}
+            </button>
+            {selectedFile && (
+              <button
+                type="button"
+                className="clear"
+                disabled={loading}
+                aria-label="Remove file"
+                onClick={() => setSelectedFile(null)}
+              >
+                <X size={18} />
+              </button>
+            )}
+          </div>
+          <div className="inputs">
+            <label htmlFor="caption">
+              <MessageSquareText size={17} />
+              Message or caption <span>(optional)</span>
+            </label>
+            <textarea
+              disabled={loading}
+              id="caption"
+              placeholder="Paste the accompanying WhatsApp message here..."
+              value={caption}
+              onChange={(e) => {
+                setCaption(e.target.value);
+                setAnalysis(null);
+              }}
+            />
+            <label className="forward">
+              <Forward size={17} />
+              Forwarded many times
               <input
-                ref={fileInputRef}
-                type="file"
-                accept={ACCEPTED_EXTENSIONS}
-                className="sr-only"
-                tabIndex={-1}
-                aria-hidden="true"
-                onClick={(e) => e.stopPropagation()}
+                disabled={loading}
+                type="checkbox"
+                checked={isForwarded}
                 onChange={(e) => {
-                  handleFileSelection(e.target.files);
-                  e.target.value = "";
+                  setIsForwarded(e.target.checked);
+                  setAnalysis(null);
                 }}
               />
-              <div className="dropzone-icon" aria-hidden="true">
-                {selectedFile ? "📎" : "⬆️"}
-              </div>
-              <div className="dropzone-title">
-                {selectedFile
-                  ? selectedFile.name
-                  : "Drag & drop media here, or click to select"}
-              </div>
-              <div className="dropzone-sub">
-                Supported: .mp4, .wav, .ogg, .mp3, .jpg, .png, .webp &middot; Max 50 MB
-              </div>
-              {selectedFile && (
-                <div className="file-pill">
-                  {(selectedFile.size / 1024).toFixed(1)} KB &middot;{" "}
-                  {mediaMeta?.kind || "media"}
-                </div>
-              )}
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="forward-caption" className="form-label">
-                Forwarded Message / Caption (optional)
-              </label>
-              <textarea
-                id="forward-caption"
-                className="form-textarea regional-text"
-                rows="3"
-                value={caption}
-                onChange={(e) => setCaption(e.target.value)}
-                placeholder="Paste the WhatsApp caption or rumour text in English, Hindi, Telugu, or Tamil..."
-              />
-            </div>
-
-            <div className="toggle-row">
-              <label className="switch-label">
-                <input
-                  type="checkbox"
-                  checked={isForwarded}
-                  onChange={(e) => setIsForwarded(e.target.checked)}
-                />
-                <span>Marked as &ldquo;Forwarded many times&rdquo;</span>
-              </label>
-              <span className="lang-hint">
-                Output language: <strong>{targetLanguage.toUpperCase()}</strong>
-              </span>
-            </div>
-
-            <div className="action-row">
-              <button
-                type="submit"
-                className="btn-primary"
-                disabled={loading}
-              >
-                {loading ? "Analyzing on CPU..." : "Analyze Forward"}
-              </button>
-              {selectedFile && (
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick={() => {
-                    setSelectedFile(null);
-                    if (fileInputRef.current) {
-                      fileInputRef.current.value = "";
-                    }
-                  }}
-                >
-                  Clear File
-                </button>
-              )}
-            </div>
-
-            {analysisError && (
-              <div className="error-card" role="alert">
-                <div className="error-card-title">
-                  {analysisError.offline
-                    ? "Backend Offline"
-                    : `Analysis Error (${analysisError.status || "Client"})`}
-                </div>
-                <p className="error-card-body">{analysisError.message}</p>
-                {analysisError.detail && (
-                  <p className="error-card-detail">Detail: {analysisError.detail}</p>
-                )}
-                {analysisError.offline && (
-                  <button
-                    type="button"
-                    className="btn-secondary btn-compact"
-                    onClick={() => loadDemoSample("debunk_ooc")}
-                  >
-                    Load Offline Demo Report
-                  </button>
-                )}
-              </div>
-            )}
-          </form>
-
-          <WhatsAppBubble
-            previewUrl={previewUrl}
-            mediaMeta={mediaMeta}
-            caption={caption}
-            isForwarded={isForwarded}
-            verdictCategory={verdict?.verdict_category}
-          />
+            </label>
+            <button className="analyze" disabled={loading}>
+              <ScanLine size={20} />
+              {loading ? "Analyzing…" : "Analyze media"}
+              <ArrowRight size={19} />
+            </button>
+          </div>
         </div>
-
-        <div className="checker-right">
-          {!analysis ? (
-            <div className="card empty-verdict-card">
-              <div className="empty-icon" aria-hidden="true">🛡️</div>
-              <h3>Ready to inspect a WhatsApp forward</h3>
-              <p>
-                Drop an image, audio note, or video on the left and click{" "}
-                <strong>Analyze Forward</strong>, or try one of the deterministic
-                demo samples above to inspect every forensic view immediately.
-              </p>
-              <ul className="checklist">
-                <li>Tier 1: Meta PDQ + FAISS perceptual debunk lookup</li>
-                <li>Tier 2: AASIST-L INT8 ONNX voice clone detection</li>
-                <li>Tier 3: Faster-Whisper multilingual ASR + transcription</li>
-                <li>Tier 4: Cross-modal alignment &amp; Panic Virality Index</li>
-              </ul>
-            </div>
-          ) : (
-            <div className="results-stack">
-              {isDemoMode && (
-                <div className="demo-notice" role="note">
-                  Viewing deterministic offline demo data ({demoSourceLabel}). Upload a
-                  real file with the FastAPI backend running for live CPU inference.
+        {analysisError && (
+          <div className="error-card" role="alert">
+            {analysisError.offline ||
+            (analysisError.status >= 500 && healthStatus.state === "offline")
+              ? "Analysis server unavailable. Check connection settings or try a sample below."
+              : String(analysisError.message)}
+          </div>
+        )}
+      </form>
+      <div className="samples">
+        <h3>Try a sample</h3>
+        <div>
+          {DEMO_SAMPLES.map(({ key }, i) => {
+            const [Icon, title, type] = [
+              [ImageIcon, "Recycled image", "Image"],
+              [AudioLines, "Cloned voice", "Audio"],
+              [ShieldCheck, "Authentic photo", "Image"],
+            ][i];
+            return (
+              <button
+                type="button"
+                disabled={loading}
+                key={key}
+                onClick={() => {
+                  loadDemoSample(key);
+                  report.current?.scrollIntoView();
+                }}
+              >
+                <span>
+                  <Icon />
+                </span>
+                <div>
+                  {title}
+                  <small>{type} · Demo report</small>
                 </div>
-              )}
-
-              <div className={`verdict-banner ${verdictMeta.className}`}>
-                <div className="verdict-top-row">
-                  <span className="verdict-icon" aria-hidden="true">
-                    {verdictMeta.icon}
-                  </span>
-                  <div className="verdict-heading-group">
-                    <div className="verdict-kicker">
-                      {benignForward ? "UNVERIFIED FORWARD" : verdict.verdict_category} &middot; Risk: {displayRisk}
-                    </div>
-                    <h3 className="verdict-headline regional-text">
-                      {verdict.headline_regional}
-                    </h3>
-                  </div>
-                  <div className="auth-score-pill">
-                    <span className="auth-score-num">{verdict.authenticity_score}</span>
-                    <span className="auth-score-sub">Auth / 100</span>
-                  </div>
-                </div>
-                <p className="verdict-desc">{verdictMeta.description}</p>
-                <div className="verdict-meta-strip">
-                  <span>Request: <code>{analysis.request_id}</code></span>
-                  <span>Latency: <strong>{Number(analysis.latency_ms).toFixed(1)} ms</strong></span>
-                  {verdict.debunk_source_url && (
-                    <a
-                      href={verdict.debunk_source_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="verdict-source-link"
-                    >
-                      Open Fact-Check Source &#8599;
-                    </a>
-                  )}
-                </div>
-              </div>
-
-              <div className="gauges-grid">
-                <ScoreGauge
-                  title="VCS Score"
-                  score={analysis.vcs_score}
-                  subtitle="Veracity Confidence Score (higher = more credible)"
-                  variant="vcs"
-                />
-                <ScoreGauge
-                  title="PVI Score"
-                  score={analysis.pvi_score}
-                  subtitle="Panic Virality Index (urgency & forward cues)"
-                  variant="pvi"
-                />
-              </div>
-
-              <div className="card">
-                <h4 className="section-title">Why this verdict? (Regional Explanation)</h4>
-                <ul className="explanation-list regional-text">
-                  {bullets.map((bullet, idx) => (
-                    <li key={idx} className="explanation-item">
-                      <span className="bullet-index">{idx + 1}</span>
-                      <span>{bullet}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              <div className="card share-card">
-                <div className="share-header">
-                  <h4 className="section-title">Shareable WhatsApp Fact-Check Reply</h4>
-                  <div className="share-actions">
-                    <button
-                      type="button"
-                      className="btn-primary btn-compact"
-                      onClick={handleCopyReply}
-                    >
-                      Copy WhatsApp Reply
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-secondary btn-compact"
-                      onClick={handleDownloadBadge}
-                    >
-                      Download 600&times;300 PNG Seal
-                    </button>
-                  </div>
-                </div>
-                {(copyFeedback || badgeFeedback) && (
-                  <div className="action-feedback" role="status">
-                    {copyFeedback || badgeFeedback}
-                  </div>
-                )}
-                <pre className="share-preview regional-text">
-                  {verdict.whatsapp_shareable_text}
-                </pre>
-              </div>
-            </div>
-          )}
+                <ArrowUpRight size={18} />
+              </button>
+            );
+          })}
         </div>
       </div>
+      {(analysis || selectedFile) && (
+        <div className="report" ref={report}>
+          <div className="bench-title">
+            <h2>{analysis ? "Analysis report" : "Forward preview"}</h2>
+            <button className="btn-ghost" disabled={loading} onClick={reset}>
+              Start over
+            </button>
+          </div>
+          <div className="report-grid">
+            <WhatsAppBubble
+              previewUrl={previewUrl}
+              mediaMeta={mediaMeta}
+              caption={caption}
+              isForwarded={isForwarded}
+              verdictCategory={verdict?.verdict_category}
+            />
+            {analysis && (
+              <div className="results-stack">
+                {isDemoMode && (
+                  <div className="demo-notice" role="note">
+                    {demoSourceLabel}. This sample report uses precomputed
+                    results.
+                  </div>
+                )}
+
+                <div className={`verdict-banner ${verdictMeta.className}`}>
+                  <div className="verdict-top-row">
+                    <span className="verdict-icon" aria-hidden="true">
+                      {verdictMeta.icon}
+                    </span>
+                    <div className="verdict-heading-group">
+                      <div className="verdict-kicker">
+                        {benignForward
+                          ? "UNVERIFIED FORWARD"
+                          : verdict.verdict_category}{" "}
+                        &middot; Risk: {displayRisk}
+                      </div>
+                      <h3 className="verdict-headline regional-text">
+                        {verdict.headline_regional}
+                      </h3>
+                    </div>
+                    <div className="auth-score-pill">
+                      <span className="auth-score-num">
+                        {verdict.authenticity_score}
+                      </span>
+                      <span className="auth-score-sub">Auth / 100</span>
+                    </div>
+                  </div>
+                  <p className="verdict-desc">{verdictMeta.description}</p>
+                  <div className="verdict-meta-strip">
+                    <span>
+                      Request: <code>{analysis.request_id}</code>
+                    </span>
+                    <span>
+                      Latency:{" "}
+                      <strong>
+                        {Number(analysis.latency_ms).toFixed(1)} ms
+                      </strong>
+                    </span>
+                    {verdict.debunk_source_url && (
+                      <a
+                        href={verdict.debunk_source_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="verdict-source-link"
+                      >
+                        Open Fact-Check Source &#8599;
+                      </a>
+                    )}
+                  </div>
+                </div>
+
+                <div className="gauges-grid">
+                  <ScoreGauge
+                    title="VCS Score"
+                    score={analysis.vcs_score}
+                    subtitle="Veracity Confidence Score (higher = more credible)"
+                    variant="vcs"
+                  />
+                  <ScoreGauge
+                    title="PVI Score"
+                    score={analysis.pvi_score}
+                    subtitle="Panic Virality Index (urgency & forward cues)"
+                    variant="pvi"
+                  />
+                </div>
+
+                <div className="card">
+                  <h4 className="section-title">
+                    Why this verdict? (Regional Explanation)
+                  </h4>
+                  <ul className="explanation-list regional-text">
+                    {bullets.map((bullet, idx) => (
+                      <li key={idx} className="explanation-item">
+                        <span className="bullet-index">{idx + 1}</span>
+                        <span>{bullet}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="card share-card">
+                  <div className="share-header">
+                    <h4 className="section-title">
+                      Shareable WhatsApp Fact-Check Reply
+                    </h4>
+                    <div className="share-actions">
+                      <button
+                        type="button"
+                        className="btn-primary btn-compact"
+                        onClick={handleCopyReply}
+                      >
+                        Copy WhatsApp Reply
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary btn-compact"
+                        onClick={handleDownloadBadge}
+                      >
+                        Download 600&times;300 PNG Seal
+                      </button>
+                    </div>
+                  </div>
+                  {(copyFeedback || badgeFeedback) && (
+                    <div className="action-feedback" role="status">
+                      {copyFeedback || badgeFeedback}
+                    </div>
+                  )}
+                  <pre className="share-preview regional-text">
+                    {verdict.whatsapp_shareable_text}
+                  </pre>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </section>
   );
 }

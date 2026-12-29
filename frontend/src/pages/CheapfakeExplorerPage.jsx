@@ -216,7 +216,7 @@ export default function CheapfakeExplorerPage() {
                 <p>
                   {mediaMeta?.name
                     ? `Current item: ${mediaMeta.name}`
-                    : "Upload an image or video on Live Checker to compare visually against its caption/transcript."}
+                    : "Upload an image or video on Analyzer to compare visually against its caption/transcript."}
                 </p>
               </div>
             )}
@@ -362,7 +362,7 @@ export default function CheapfakeExplorerPage() {
                     className="btn-primary btn-compact"
                     onClick={() => handleLoadIntoChecker(entry)}
                   >
-                    Load in Live Checker
+                    Load in Analyzer
                   </button>
                   {entry.debunk_metadata?.debunk_url && (
                     <a
