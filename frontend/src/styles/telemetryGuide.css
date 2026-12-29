@@ -56,8 +56,8 @@
 }
 
 .stat-box-warn {
-  background: #2e241b;
-  border-color: #855e36;
+  background: #fff9e5;
+  border-color: #e8d3a7;
 }
 
 .stat-label {
@@ -75,7 +75,7 @@
 
 .stat-sub {
   font-size: 0.78rem;
-  color: #ffd499;
+  color: #80470d;
 }
 
 /* Charts grid */

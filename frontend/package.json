@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "@fontsource-variable/inter": "^6.0.1",
-    "@fontsource-variable/manrope": "^6.0.0",
+    "@fontsource/instrument-serif": "^6.0.0",
     "lucide-react": "^1.96.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

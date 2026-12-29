@@ -1,20 +1,17 @@
 import {
-  ScanLine,
   Languages,
   ChevronDown,
   FileCheck2,
-  CloudUpload,
+  Play,
   Image as ImageIcon,
-  Video,
+  CirclePlay,
   AudioLines,
   X,
-  MessageSquareText,
-  Forward,
   ArrowRight,
   ShieldCheck,
   ArrowUpRight,
 } from "lucide-react";
-import ScanScene from "../components/ScanScene.jsx";
+import PaperPlane from "../components/PaperPlane.jsx";
 import React, { useRef, useState } from "react";
 import { useAnalysis } from "../App.jsx";
 import WhatsAppBubble from "../components/WhatsAppBubble.jsx";
@@ -263,6 +260,7 @@ export default function LiveCheckerPage() {
   const displayRisk = benignForward ? "LOW-MEDIUM" : verdict?.risk_level;
   const bullets = verdict?.explanation_bullets_regional?.slice(0, 3) || [];
 
+  const samples = useRef(null);
   const report = useRef(null);
   React.useEffect(() => {
     if (analysis) report.current?.scrollIntoView({ block: "start" });
@@ -275,157 +273,170 @@ export default function LiveCheckerPage() {
   }
   return (
     <section className="studio">
-      <div className="hero">
-        <ScanScene />
+      <div className="landscape">
         <div className="hero-copy">
           <div className="eyebrow">
-            <span />
-            WhatsApp media forensics
+            <img src="/shield.svg" alt="" />
+            WhatsApp deepfake analyzer
           </div>
           <h1>
-            Deepfake <em>Analyzer</em>
+            Is it <em>real?</em>
           </h1>
           <p>
-            Check WhatsApp forwards for AI-generated voices, manipulated media,
-            and misleading context.
+            Check photos, videos, and voice notes for signs of manipulation
+            before you forward them.
           </p>
         </div>
-      </div>
-      <form className="workbench" onSubmit={handleAnalyzeSubmit}>
-        <div className="bench-title">
-          <h2>
-            <ScanLine />
-            Media scanner
-          </h2>
-          <label className="language">
-            <Languages size={17} />
-            <select
-              disabled={loading}
-              aria-label="Report language"
-              value={targetLanguage}
-              onChange={(e) => setTargetLanguage(e.target.value)}
-            >
-              <option value="auto">Auto-detect</option>
-              <option value="en">English</option>
-              <option value="hi">हिन्दी</option>
-              <option value="te">తెలుగు</option>
-              <option value="ta">தமிழ்</option>
-            </select>
-            <ChevronDown size={14} />
-          </label>
-        </div>
-        <div className="workspace">
-          <input
-            hidden
-            type="file"
-            ref={fileInputRef}
-            accept={ACCEPTED_EXTENSIONS}
-            onChange={(e) => {
-              handleFileSelection(e.target.files);
-              e.target.value = "";
-            }}
-          />
-          <div className="upload">
-            <button
-              type="button"
-              disabled={loading}
-              className={"drop" + (dragActive ? " over" : "")}
-              onClick={() => fileInputRef.current.click()}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragActive(true);
-              }}
-              onDragLeave={() => setDragActive(false)}
-              onDrop={handleDrop}
-            >
-              {selectedFile ? (
-                <>
-                  {mediaMeta.kind === "image" ? (
-                    <img src={previewUrl} alt="" />
-                  ) : (
-                    <FileCheck2 size={40} />
-                  )}
-                  <strong>{selectedFile.name}</strong>
-                  <small>
-                    {(selectedFile.size / 1024).toFixed(1)} KB · Click to
-                    replace
-                  </small>
-                </>
-              ) : (
-                <>
-                  <span className="cloud">
-                    <CloudUpload size={31} />
-                  </span>
-                  <strong>Drag & drop your media here</strong>
-                  <span>
-                    or <b>browse files</b> to upload
-                  </span>
-                  <small>
-                    <ImageIcon /> Image <i />
-                    <AudioLines /> Audio <i />
-                    <Video /> Video <u /> Max 50 MB
-                  </small>
-                </>
-              )}
-            </button>
-            {selectedFile && (
-              <button
-                type="button"
-                className="clear"
+        <PaperPlane />
+        <form className="workbench" onSubmit={handleAnalyzeSubmit}>
+          <div className="bench-title">
+            <h2>Check a forward</h2>
+            <label className="language">
+              <Languages size={17} />
+              <select
                 disabled={loading}
-                aria-label="Remove file"
-                onClick={() => setSelectedFile(null)}
+                aria-label="Report language"
+                value={targetLanguage}
+                onChange={(e) => setTargetLanguage(e.target.value)}
               >
-                <X size={18} />
-              </button>
-            )}
-          </div>
-          <div className="inputs">
-            <label htmlFor="caption">
-              <MessageSquareText size={17} />
-              Message or caption <span>(optional)</span>
+                <option value="auto">Auto-detect</option>
+                <option value="en">English</option>
+                <option value="hi">हिन्दी</option>
+                <option value="te">తెలుగు</option>
+                <option value="ta">தமிழ்</option>
+              </select>
+              <ChevronDown size={14} />
             </label>
-            <textarea
-              disabled={loading}
-              id="caption"
-              placeholder="Paste the accompanying WhatsApp message here..."
-              value={caption}
+          </div>
+          <div className="workspace">
+            <input
+              hidden
+              type="file"
+              ref={fileInputRef}
+              accept={ACCEPTED_EXTENSIONS}
               onChange={(e) => {
-                setCaption(e.target.value);
-                setAnalysis(null);
+                handleFileSelection(e.target.files);
+                e.target.value = "";
               }}
             />
-            <label className="forward">
-              <Forward size={17} />
-              Forwarded many times
-              <input
+            <div className="upload">
+              <button
+                type="button"
                 disabled={loading}
-                type="checkbox"
-                checked={isForwarded}
+                className={"drop" + (dragActive ? " over" : "")}
+                onClick={() => fileInputRef.current.click()}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragActive(true);
+                }}
+                onDragLeave={() => setDragActive(false)}
+                onDrop={handleDrop}
+              >
+                {selectedFile ? (
+                  <>
+                    {mediaMeta.kind === "image" ? (
+                      <img src={previewUrl} alt="" />
+                    ) : (
+                      <FileCheck2 size={40} />
+                    )}
+                    <strong>{selectedFile.name}</strong>
+                    <small>
+                      {(selectedFile.size / 1024).toFixed(1)} KB · Click to
+                      replace
+                    </small>
+                  </>
+                ) : (
+                  <>
+                    <span className="media-stack" aria-hidden="true">
+                      <span>
+                        <AudioLines size={30} />
+                      </span>
+                      <span>
+                        <CirclePlay size={28} />
+                      </span>
+                      <span></span>
+                    </span>
+                    <strong>Drop your media here</strong>
+                    <span>
+                      or <b>choose a file</b> from your device
+                    </span>
+                    <small>Image, audio or video · Up to 50 MB</small>
+                  </>
+                )}
+              </button>
+              {selectedFile && (
+                <button
+                  type="button"
+                  className="clear"
+                  disabled={loading}
+                  aria-label="Remove file"
+                  onClick={() => setSelectedFile(null)}
+                >
+                  <X size={18} />
+                </button>
+              )}
+            </div>
+            <div className="inputs">
+              <label htmlFor="caption">
+                Message or caption <span>(optional)</span>
+              </label>
+              <textarea
+                disabled={loading}
+                id="caption"
+                placeholder="Paste the message that came with the file…"
+                value={caption}
                 onChange={(e) => {
-                  setIsForwarded(e.target.checked);
+                  setCaption(e.target.value);
                   setAnalysis(null);
                 }}
               />
-            </label>
-            <button className="analyze" disabled={loading}>
-              <ScanLine size={20} />
-              {loading ? "Analyzing…" : "Analyze media"}
-              <ArrowRight size={19} />
-            </button>
+              <label className="forward">
+                Forwarded many times
+                <input
+                  disabled={loading}
+                  type="checkbox"
+                  checked={isForwarded}
+                  onChange={(e) => {
+                    setIsForwarded(e.target.checked);
+                    setAnalysis(null);
+                  }}
+                />
+              </label>
+              <button className="analyze" disabled={loading}>
+                {loading ? "Analyzing…" : "Analyze media"}
+                <ArrowRight size={19} />
+              </button>
+            </div>
           </div>
-        </div>
-        {analysisError && (
-          <div className="error-card" role="alert">
-            {analysisError.offline ||
-            (analysisError.status >= 500 && healthStatus.state === "offline")
-              ? "Analysis server unavailable. Check connection settings or try a sample below."
-              : String(analysisError.message)}
-          </div>
-        )}
-      </form>
-      <div className="samples">
-        <h3>Try a sample</h3>
+          {analysisError && (
+            <div className="error-card" role="alert">
+              {analysisError.offline ||
+              (analysisError.status >= 500 && healthStatus.state === "offline")
+                ? "Analysis server unavailable. Check connection settings or try a sample below."
+                : String(analysisError.message)}
+            </div>
+          )}
+          <button
+            type="button"
+            className="show-samples"
+            disabled={loading}
+            onClick={() => samples.current.showModal()}
+          >
+            <Play size={13} fill="currentColor" />
+            Try a sample
+          </button>
+        </form>
+      </div>
+      <dialog ref={samples} className="samples" aria-label="Sample reports">
+        <button
+          type="button"
+          className="close"
+          onClick={() => samples.current.close()}
+          aria-label="Close"
+        >
+          <X size={19} />
+        </button>
+        <h2>Try a sample</h2>
         <div>
           {DEMO_SAMPLES.map(({ key }, i) => {
             const [Icon, title, type] = [
@@ -439,6 +450,7 @@ export default function LiveCheckerPage() {
                 disabled={loading}
                 key={key}
                 onClick={() => {
+                  samples.current.close();
                   loadDemoSample(key);
                   report.current?.scrollIntoView();
                 }}
@@ -455,7 +467,7 @@ export default function LiveCheckerPage() {
             );
           })}
         </div>
-      </div>
+      </dialog>
       {(analysis || selectedFile) && (
         <div className="report" ref={report}>
           <div className="bench-title">

@@ -1,22 +1,13 @@
 import React, { useRef, useState } from "react";
 import { NavLink } from "react-router-dom";
-import {
-  ScanLine,
-  FlaskConical,
-  Compass,
-  BookOpen,
-  Settings2,
-  UserRound,
-  X,
-  RefreshCw,
-} from "lucide-react";
+import { Settings2, X, RefreshCw } from "lucide-react";
 import { useAnalysis } from "../App.jsx";
 
 const links = [
-  ["/", "Analyzer", ScanLine],
-  ["/forensics", "Forensic Lab", FlaskConical],
-  ["/explorer", "Explorer", Compass],
-  ["/telemetry", "Guide", BookOpen],
+  ["/", "Analyzer"],
+  ["/forensics", "Forensic Lab"],
+  ["/explorer", "Explorer"],
+  ["/telemetry", "Guide"],
 ];
 const storageKey = "panic-shield.profile";
 function readProfile() {
@@ -180,9 +171,8 @@ export default function Navbar() {
           Panic Shield
         </NavLink>
         <nav aria-label="Primary">
-          {links.map(([to, title, Icon]) => (
+          {links.map(([to, title]) => (
             <NavLink key={to} to={to}>
-              <Icon size={17} />
               {title}
             </NavLink>
           ))}
@@ -197,7 +187,6 @@ export default function Navbar() {
             <Settings2 size={20} />
           </button>
           <button className="signin" onClick={() => show(false)}>
-            <UserRound size={16} />
             <span>{user || "Sign in"}</span>
           </button>
         </div>
@@ -211,7 +200,7 @@ export default function Navbar() {
         </button>
         {settings ? (
           <>
-            <Settings2 color="#65bdff" />
+            <Settings2 color="#22583b" />
             <h2>Connection settings</h2>
             <p>
               Live scans send media to this server. Leave blank to use the
