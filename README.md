@@ -12,7 +12,7 @@
 
 ![Analyzer with media upload, optional caption, language selector and forwarding control](docs/screenshots/upload.jpg)
 
-*The current interface still displays Panic Shield. SignalTrace is the project’s public name. The repository and package identifiers retain their original names.*
+*SignalTrace Analyzer · Upload a forward, add context and choose a report language.*
 
 ## Project overview
 
@@ -36,7 +36,7 @@ The distinction matters across languages. A reviewer can read a Hindi explanatio
 
 ## Application walkthrough
 
-These captures come from a live local API run using [generated test fixtures](tools/mock_benchmark_dataset_generator.py). The Analyzer’s **Try a sample** reports are separate, predefined demonstrations. The mock reference records and source links below do not document real events.
+We captured all five views in SignalTrace against the local API using [generated test fixtures](tools/mock_benchmark_dataset_generator.py). The Analyzer’s **Try a sample** reports are separate, predefined demonstrations. The mock reference records and source links below do not document real events.
 
 | 1 · Find a visual match | 2 · Compare the caption |
 |---|---|
