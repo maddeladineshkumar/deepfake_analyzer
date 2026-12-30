@@ -1,5 +1,5 @@
 """
-Application configuration for WhatsApp Panic Shield.
+Application configuration for SignalTrace.
 Loads settings from environment variables and optional `.env` file via Pydantic v2 BaseSettings.
 """
 
@@ -7,11 +7,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    """Central runtime configuration for the Panic Shield FastAPI backend."""
+    """Central runtime configuration for the SignalTrace FastAPI backend."""
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    APP_NAME: str = "WhatsApp Panic Shield"
+    APP_NAME: str = "SignalTrace"
     GEMINI_API_KEY: str | None = None
     GEMINI_MODEL: str = "gemini-2.5-flash"
     DEEPSEEK_API_KEY: str | None = None

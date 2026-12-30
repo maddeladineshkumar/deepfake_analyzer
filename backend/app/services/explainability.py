@@ -1,6 +1,6 @@
 """
 Phase 4 Decision Engine, Multi-Modal Veracity Scoring & Multilingual Fact Card Generator
-for WhatsApp Panic Shield.
+for SignalTrace.
 """
 
 import logging
@@ -552,7 +552,7 @@ def generate_offline_fact_card(
     )
 
     share_lines = [
-        f"*WhatsApp Panic Shield | {share_title}*",
+        f"*SignalTrace | {share_title}*",
         headline,
         f"Score: {resolved_score}/100 | Risk: {display_risk}",
         "",
@@ -720,7 +720,7 @@ def _build_llm_prompt(
 
     evidence_block = "\n".join(evidence_lines)
     return (
-        "You are WhatsApp Panic Shield, an objective public-safety fact-checking assistant.\n"
+        "You are SignalTrace, an objective public-safety fact-checking assistant.\n"
         f"Generate a clear, calm, respectful fact-check card strictly in {lang_display}.\n"
         "You MUST preserve the exact verdict_category, authenticity_score, risk_level, and debunk_source_url provided below.\n"
         f"{tone_instruction}"

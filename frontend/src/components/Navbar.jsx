@@ -61,7 +61,7 @@ function Profile({ user, setUser, close }) {
         const credential = await navigator.credentials.create({
           publicKey: {
             challenge,
-            rp: { name: "Panic Shield" },
+            rp: { name: "SignalTrace" },
             user: {
               name,
               displayName: name,
@@ -176,7 +176,7 @@ export default function Navbar() {
       <div className="bar">
         <NavLink to="/" className="wordmark">
           <img src="/shield.svg" alt="" />
-          Panic Shield
+          SignalTrace
         </NavLink>
         <nav aria-label="Primary">
           {links.map(([to, title]) => (

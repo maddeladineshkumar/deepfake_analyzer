@@ -1,5 +1,5 @@
 """
-Synthetic Benchmark Dataset Generator for WhatsApp Panic Shield
+Synthetic Benchmark Dataset Generator for SignalTrace
 Generates 50 balanced evaluation samples matching the exact Pydantic schema:
 - 15 Known Debunk Media Samples (AltNews/BoomLive with pre-computed PDQ hashes)
 - 10 Out-of-Context Cheapfakes (disaster image + false kidnapping/panic text)
@@ -135,7 +135,7 @@ def generate_silent_video(filename: str, duration_sec: int = 2):
 
 def main():
     _prepare_output_dirs()
-    print("Generating 50 balanced benchmark items for WhatsApp Panic Shield...")
+    print("Generating 50 balanced benchmark items for SignalTrace...")
     manifest = []
 
     # 1. 15 Known Debunks (MISLEADING_OUT_OF_CONTEXT)

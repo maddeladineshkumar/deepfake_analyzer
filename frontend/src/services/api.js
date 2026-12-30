@@ -1,5 +1,5 @@
 /**
- * Resilient HTTP client for the WhatsApp Panic Shield FastAPI backend.
+ * Resilient HTTP client for the SignalTrace FastAPI backend.
  * Provides clean HTTP status error messages, timeout protection, and
  * deterministic offline demo fallbacks matching the exact AnalysisResponse schema.
  */

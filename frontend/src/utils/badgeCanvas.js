@@ -213,7 +213,7 @@ export function renderVerificationBadge(canvas, analysis) {
   ctx.font = '700 13px "Inter", "Noto Sans Devanagari", "Noto Sans Tamil", "Noto Sans Telugu", sans-serif';
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  ctx.fillText("WHATSAPP PANIC SHIELD  •  VERIFICATION SEAL", 42, 46);
+  ctx.fillText("SIGNALTRACE  •  VERIFICATION SEAL", 42, 46);
 
   // Verdict pill
   ctx.font = '800 12px "Inter", sans-serif';
@@ -287,7 +287,7 @@ export function downloadVerificationBadge(analysis) {
   const url = canvas.toDataURL("image/png");
   const link = document.createElement("a");
   const safeId = String(analysis?.request_id || "report").replace(/[^a-zA-Z0-9_-]/g, "_");
-  link.download = `panic-shield-seal-${safeId}.png`;
+  link.download = `signaltrace-seal-${safeId}.png`;
   link.href = url;
   document.body.appendChild(link);
   link.click();

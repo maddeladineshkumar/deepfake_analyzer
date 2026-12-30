@@ -453,7 +453,7 @@ def plot_latency_breakdown(
         f"AASIST-L: {'fallback' if modes['aasist_fallback'] else 'ONNX INT8'}"
     )
     ax.set_title(
-        f"WhatsApp Panic Shield — Per-Stage CPU Latency Breakdown\n"
+        f"SignalTrace — Per-Stage CPU Latency Breakdown\n"
         f"(Manifest n={metrics['total_manifest']}, evaluated={metrics['evaluated_count']}, "
         f"corrupt rejected={metrics['corrupt_skipped']} | {mode_summary})",
         fontsize=11.5,
@@ -529,7 +529,7 @@ def plot_roc_curves(
     aasist_note = "fallback" if modes["aasist_fallback"] else "AASIST-L ONNX INT8"
     siglip_note = "offline cosine fallback" if modes["cross_modal_fallback"] else "local SigLIP"
     ax.set_title(
-        f"WhatsApp Panic Shield — Dual ROC Curves (Pure NumPy Evaluation)\n"
+        f"SignalTrace — Dual ROC Curves (Pure NumPy Evaluation)\n"
         f"Mock Benchmark Dataset | Audio: {aasist_note} | Vision-Text: {siglip_note}",
         fontsize=11.0,
         fontweight="bold",
@@ -588,7 +588,7 @@ def plot_confusion_matrix(
     evaluated = int(metrics["evaluated_count"])
     corrupt = int(metrics["corrupt_skipped"])
     ax.set_title(
-        f"WhatsApp Panic Shield — 4-Class Verdict Confusion Matrix\n"
+        f"SignalTrace — 4-Class Verdict Confusion Matrix\n"
         f"Accuracy: {accuracy:.1f}% ({correct}/{total} mock manifest entries | "
         f"{evaluated} evaluated, {corrupt} corrupt rejected)",
         fontsize=11.0,

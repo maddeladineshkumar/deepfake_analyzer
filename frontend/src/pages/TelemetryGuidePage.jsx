@@ -108,7 +108,7 @@ export default function TelemetryGuidePage() {
                 <>
                   WhatsApp can compress photos, videos, and voice notes and
                   remove metadata. Even small changes can break an exact file
-                  match. Panic Shield compares visual patterns using PDQ and
+                  match. SignalTrace compares visual patterns using PDQ and
                   examines the audio waveform for signs of synthetic speech.
                 </>,
               ],

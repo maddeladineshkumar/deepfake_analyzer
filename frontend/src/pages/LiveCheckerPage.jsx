@@ -428,7 +428,7 @@ export default function LiveCheckerPage() {
         <div className="hero-copy">
           <div className="eyebrow">
             <img src="/shield.svg" alt="" />
-            WhatsApp deepfake analyzer
+            Multimodal media verification
           </div>
           <h1>
             Is it <em>real?</em>
