@@ -123,6 +123,10 @@ The first two count columns describe decoded audio. Across languages the detecto
 
 These are small, balanced samples with uncertain speaker independence. The codec simulation does not measure actual WhatsApp delivery. In particular, catching most Telugu fakes offers little reassurance when every genuine Telugu clip also triggers a warning.
 
+### Mixed speech in the experimental voice ensemble
+
+The [Stage 4F audit](docs/stage4f/RESULTS.md) found that the research ensemble detected **106 of 156** synthetic English foreground clips but only **6 of 156** after mixing. Its 97.62% mean balanced accuracy on four-language transmission simulations did not carry over to mixed calls. The bundled ONNX detector above is a separate model.
+
 ### Image retrieval and research checkpoints
 
 - **Copy retrieval.** In [two COCO panels](docs/ACCURACY_FIELD_STUDY.md#image-matching-on-unseen-photos), each with 50 known and 50 unknown originals, PDQ recovered 50/400 positive queries and raised 0/400 false alerts per panel. It recovered JPEG-only copies and missed the other transformations. An [experimental SIFT and geometry comparison](tools/accuracy_retrieval.py) recovered 395/400 and 400/400, with six and zero false alerts respectively. Variants share originals. The API still uses PDQ.
